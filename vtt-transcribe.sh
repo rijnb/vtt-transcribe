@@ -1,8 +1,10 @@
 #!/bin/zsh -f
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
+# macOS only.
 #
 # Usage: vtt-transcribe.sh [-h] FILE... [options] [whisperx args...]
 #        vtt-transcribe.sh FILE... --speakers-merge [--speakers-keep]
+# The files come first, then the options.
 #   FILE...        one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
 #                  *.mp3; each is done in turn, and a failure does not stop the rest
 #   --no-diarize   skip speaker separation (no Hugging Face token needed)
@@ -27,7 +29,7 @@
 #   --speakers-keep
 #                  with --speakers-merge: keep the .speakers directory, which is
 #                  otherwise deleted once every speaker has a name
-#   -h, --help     show this help (only as the first argument)
+#   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
 # (--speakers-extract adds the .speakers directory). 2 FILEs of the same name are an
@@ -108,12 +110,17 @@ EXTRA=()
 TRANSCRIBE_OPTS=()   # what --speakers-merge must not get
 while (( $# )); do
   case $1 in
+    -h|--help) usage; exit 0 ;;
     --speakers-extract) set_mode extract ;;
     --speakers-merge) set_mode merge ;;
     --speakers-keep) KEEP_SPEAKERS=1 ;;
     --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
     --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
-    --date) (( $# > 1 )) || die "--date needs a value"; START=$2; TRANSCRIBE_OPTS+=($1); shift ;;
+    --date)
+      (( $# > 1 )) || die "--date needs a value"
+      START=$2
+      [[ $START == none ]] || TRANSCRIBE_OPTS+=($1)
+      shift ;;
     -v) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
     *) check_reserved "$1"; EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1") ;;
   esac
@@ -122,7 +129,7 @@ done
 
 (( ! KEEP_SPEAKERS )) || [[ $MODE == merge ]] || die "--speakers-keep needs --speakers-merge"
 [[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers-extract needs speaker separation, not --no-diarize"
-[[ $MODE == merge && -n $TRANSCRIBE_OPTS ]] && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
+[[ $MODE == merge ]] && (( ${#TRANSCRIBE_OPTS} )) && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
 # A merge needs only the VTT, so its audio file may be gone.
 if [[ $MODE != merge ]]; then
   for f in "${FILES[@]}"; do [[ -f $f ]] || die "no such file: $f (try --help)"; done
@@ -225,21 +232,22 @@ plan_clips() {
   LC_ALL=C awk -v timing="$TIMING" '
     function secs(t,   n, p) {
       n = split(t, p, /[:.]/)
-      return (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + p[n] / 1000
+      return (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + ("0." p[n])
     }
     function flush() {
       if (cur != "") { k++; sp[k] = cur; st[k] = ts; len[k] = te - ts }
       cur = ""
     }
     $0 ~ timing { s = secs($1); e = secs($3); want = 1; next }
-    want && NF {
+    # The first label on a text line of the cue counts, as for --speakers-merge;
+    # a cue without one ends the turn.
+    want && match($0, /^\[SPEAKER_[0-9]+\]: /) {
       want = 0
-      if (match($0, /^\[SPEAKER_[0-9]+\]: /)) {
-        l = substr($0, 10, RLENGTH - 12) + 1
-        if (l == cur) te = e
-        else { flush(); cur = l; ts = s; te = e }
-      } else flush()
+      l = substr($0, 10, RLENGTH - 12) + 1
+      if (l == cur) te = e
+      else { flush(); cur = l; ts = s; te = e }
     }
+    want && !NF { want = 0; flush() }
     END {
       flush()
       for (i = 1; i <= k; i++) if (sp[i] > max) max = sp[i]
@@ -468,8 +476,8 @@ show_progress() {
   [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[1] (0:00)"
   while [[ -z $stop ]]; do
     IFS=$'\t' read -r key pct <<< "$(log_state)"
-    next=${STEP_KEYS[(ie)$key]}
-    if (( next > cur )); then
+    next=${STEP_KEYS[(ie)$key]}   # n + 1 for an unknown or empty key: no change
+    if (( next > cur && next <= n )); then
       # A step WhisperX skipped starts and ends now.
       while (( cur < next )); do began[++cur]=$SECONDS; done
       [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[cur] ($(mmss $(( SECONDS - began[1] ))))"
@@ -512,7 +520,11 @@ if (( ! VERBOSE )); then
 fi
 
 VTTS=("$WORK"/*.vtt(N))
-(( ${#VTTS} == 1 )) || { KEEP_WORK=1; die "no VTT written, see $LOG"; }
+if (( ${#VTTS} != 1 )); then
+  (( ! VERBOSE )) || die "no VTT written"
+  KEEP_WORK=1
+  die "no VTT written, see $LOG"
+fi
 VTT=$VTTS[1]   # relative cue times, which the clips are cut at
 
 # The transcript is done, so until ./$RESULT is written any failure keeps $WORK.
