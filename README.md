@@ -56,7 +56,7 @@ Put the files first and the options after them. A FILE is any audio or video fil
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
 | `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `none` for relative times. `none` is the default. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
 | `-v` | Show the WhisperX output instead of the progress lines. |
-| `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the run succeeded. Without it the script stops before it transcribes if either exists. |
+| `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
 | `--speakers-extract` | Also write `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, and `original.vtt`, a copy of the VTT. Needs `ffmpeg` and speaker separation. |
 | `--speakers-merge` | Don't transcribe. Write the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels. FILE is the audio file, which may be gone by now, or the `.vtt` itself. |
 | `--speakers-keep` | With `--speakers-merge`, keep the `.speakers` directory. |
@@ -80,7 +80,7 @@ vtt-transcribe.sh *.mp3 --date auto
 
 With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`. Names that differ only in case, such as `x.mp3` and `X.mp3`, count as the same, as the Mac file system ignores case.
 
-The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. Give `--force` to overwrite the VTT and remove the directory. The directory stays until the run succeeded: without `--speakers-extract` the script removes it once it wrote the new VTT, and with it the new clips take its place. If the run fails or is stopped, the directory is left as it was.
+The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
 
 Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143.
 

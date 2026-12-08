@@ -14,7 +14,7 @@
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   -v             show WhisperX's own output instead of a progress line
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
-#                  but only once the run succeeded; without it the script stops
+#                  but only once the new VTT is written; without it the script stops
 #                  before transcribing if either exists
 #   --speakers-extract
 #                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
@@ -204,7 +204,7 @@ VTT=""       # WhisperX's transcript in $WORK
 TMPVTT=""
 DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
-OLD=""       # with --force, the earlier $DIR waits in here until this run has filled its own
+OLD=""       # with --force, the earlier $DIR waits in here until the new VTT is written
 cleanup() {
   setopt local_options no_err_return
   trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
@@ -575,6 +575,8 @@ awk -v off="$START_SECS" -v date="$START_DATE" -v timing="$TIMING" '
 mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT"
 TMPVTT=""
 KEEP_WORK=0
+# The earlier names were for the transcript just replaced, so they go now, even if cutting the clips fails.
+if [[ -n $OLD ]]; then rm -rf "$OLD"; OLD=""; fi
 print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
@@ -592,8 +594,6 @@ if [[ $MODE == extract ]]; then
     CLAIMED=0
     warn "no speaker labels in ./$RESULT, so no clips were cut"
   fi
-  if [[ -n $OLD ]]; then rm -rf "$OLD"; OLD=""; fi
 elif (( FORCE )); then
-  # Its names were for the transcript just replaced.
   rm -rf "$DIR"
 fi
