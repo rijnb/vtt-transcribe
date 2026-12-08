@@ -50,7 +50,8 @@
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
 # and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
-# pyannote/speaker-diarization-community-1 conditions on huggingface.co).
+# conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
+# given, on huggingface.co).
 # If WhisperX fails, its full log is kept in a temporary directory whose path is printed
 # (not with -v, where WhisperX writes to the terminal).
 
@@ -164,10 +165,21 @@ if [[ $MODE != merge ]]; then
     if (( DIARIZE )); then
       # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
       [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"
-      "$PY" -P -c 'from huggingface_hub import auth_check; auth_check("pyannote/speaker-diarization-community-1")' \
-        >/dev/null 2>&1 ||
-        die "HF_TOKEN has no access to pyannote/speaker-diarization-community-1, or huggingface.co is out of reach;" \
-          "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+      # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
+      MODEL=pyannote/speaker-diarization-community-1
+      for (( i = 1; i <= ${#EXTRA}; i++ )); do
+        stem=${EXTRA[i]%%=*}
+        [[ $stem == --diarize_* && --diarize_model == $stem* ]] || continue
+        if [[ $EXTRA[i] == *=* ]]; then MODEL=${EXTRA[i]#*=}; else MODEL=$EXTRA[++i]; fi
+      done
+      # A local copy of the model needs no access; a name goes into a Python string.
+      if [[ ! -e $MODEL ]]; then
+        lit=${${MODEL//\\/\\\\}//\'/\\\'}
+        "$PY" -P -c "from huggingface_hub import auth_check; auth_check('$lit')" \
+          >/dev/null 2>&1 ||
+          die "HF_TOKEN has no access to $MODEL, or huggingface.co is out of reach;" \
+            "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+      fi
     fi
     export VTT_TRANSCRIBE_PY=$PY
   fi
