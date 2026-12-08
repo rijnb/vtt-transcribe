@@ -52,7 +52,8 @@
 # and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
-# given, on huggingface.co).
+# given, on huggingface.co). The script checks that access first; offline it warns and
+# goes on with the models in the cache.
 # If WhisperX fails, its full log is kept in a temporary directory whose path is printed
 # (not with -v, where WhisperX writes to the terminal).
 
@@ -160,7 +161,7 @@ if [[ $START != none ]]; then
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 fi
 
-# WhisperX and the token's access, which needs the network, are checked once, also for
+# WhisperX and the token's access are checked once, also for
 # a batch: the run of each file gets WhisperX's Python on its command line in
 # VTT_TRANSCRIBE_PY, an internal variable that a batch ignores and WhisperX does not get.
 PY=""
@@ -188,10 +189,19 @@ if [[ $MODE != merge ]]; then
       # A local copy of the model needs no access; a name goes into a Python string.
       if [[ ! -e $MODEL ]]; then
         lit=${${MODEL//\\/\\\\}//\'/\\\'}
-        "$PY" -P -c "from huggingface_hub import auth_check; auth_check('$lit')" \
-          >/dev/null 2>&1 ||
-          die "HF_TOKEN has no access to $MODEL, or huggingface.co is out of reach;" \
-            "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+        # Exit 2: the hub says no (a gated model is a RepositoryNotFoundError too). Any other
+        # failure, such as no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
+        integer hf=0
+        "$PY" -P -c "
+import sys
+from huggingface_hub import auth_check
+from huggingface_hub.errors import RepositoryNotFoundError
+try: auth_check('$lit')
+except RepositoryNotFoundError: sys.exit(2)" >/dev/null 2>&1 || hf=$?
+        (( hf != 2 )) || die "HF_TOKEN has no access to $MODEL;" \
+          "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+        (( hf == 0 )) || warn "could not reach huggingface.co to check HF_TOKEN's access to $MODEL;" \
+          "going on with the models in the cache"
       fi
     fi
   fi
