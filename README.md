@@ -2,7 +2,7 @@
 
 `vtt-transcribe.sh` turns an audio or video recording into a WebVTT transcript with timestamps and speaker labels. It runs [WhisperX](https://github.com/m-bain/whisperX) on macOS and shows a progress line per step. A second pass replaces the speaker labels with real names.
 
-For `meeting.mp3` it writes `./meeting.mp3.vtt` in the current directory:
+For `meeting.mp3` it writes `./meeting.mp3.vtt` in the current directory. With `-d relative` the cue times count from 00:00:
 
 ```
 WEBVTT
@@ -14,7 +14,7 @@ WEBVTT
 [SPEAKER_01]: Sure. I sent the numbers last night.
 ```
 
-After you name the speakers, and with `--date "2026-12-08 14:30:00"`, the same file reads:
+By default the cue times are clock times from the file's creation time. For a recording that started at 14:30 on 2026-12-08, and after you name the speakers, the same file reads:
 
 ```
 WEBVTT - 2026-12-08
@@ -122,7 +122,7 @@ vtt-transcribe.sh -s extract -i *.mp3
 vtt-transcribe.sh -s merge -i *.mp3
 ```
 
-A merge takes no transcription options, so `-d`, `-v`, `--no-diarize`, `--force`, and WhisperX options are errors there.
+A merge takes no transcription options, so `-d`, `-v`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
 
 ### Pass options to WhisperX
 

@@ -42,8 +42,8 @@
 #                            has a name, the .speakers directory is deleted.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
-#                  A merge takes no transcription options: not -d, -v, --force,
-#                  --no-diarize or a WhisperX option.
+#                  A merge takes no transcription options: not -d, -v, --cpu, --gpu,
+#                  --force, --no-diarize or a WhisperX option.
 #   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
