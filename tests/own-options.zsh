@@ -1,0 +1,39 @@
+#!/bin/zsh -f
+# The script's own options in the forms it does not take (--date=..., a bare --), and the WhisperX
+# options that would print something and exit (--version, --python-version): all refused while
+# the arguments are read, before any tool or network check and before WhisperX runs.
+source ${0:A:h}/lib.zsh
+export FAKE_ARGV=$W/own.argv FAKE_HFLOG=$W/own.hf
+fresh own; : > a.mp3
+# The tools and the token are all missing here, so a check that ran first would say "cannot start".
+go() { rm -f $FAKE_ARGV $FAKE_HFLOG; PATH=/usr/bin:/bin HF_TOKEN= $T "$@" </dev/null >out 2>err; rc=$?; }
+untouched() { [[ ! -f $FAKE_ARGV && ! -f $FAKE_HFLOG && ! -e a.mp3.vtt ]] && ! grep -q "cannot start" err; }
+
+# refuse NAME MESSAGE ARGS...: rc 1, MESSAGE on stderr, and nothing else happened
+refuse() {
+  local name=$1 msg=$2; shift 2
+  go "$@"
+  check "$name: refused with \"$msg\"" '(( rc == 1 )) && grep -qF -- "${T:t}: $msg" err && untouched'
+}
+refuse "--version first"     "--version: this script transcribes; run whisperx --version for WhisperX's version" --version -i a.mp3
+refuse "--version last"      "--version: this script transcribes; run whisperx --version for WhisperX's version" -i a.mp3 --version
+refuse "-V"                  "-V: this script transcribes; run whisperx -V for WhisperX's version" -i a.mp3 -V
+refuse "--python-version"    "--python-version: this script transcribes; run whisperx --python-version for WhisperX's version" --python-version -i a.mp3
+refuse "-P"                  "-P: this script transcribes; run whisperx -P for WhisperX's version" -P -i a.mp3
+refuse "--vers (a prefix)"   "--vers: this script transcribes" -i a.mp3 --vers
+refuse "--py (a prefix)"     "--py: this script transcribes" -i a.mp3 --py
+
+refuse "--date=relative"     "--date=relative: write --date relative" --date=relative -i a.mp3
+refuse "--date=2026-01-02 10:00:00" "--date=2026-01-02 10:00:00: write --date 2026-01-02 10:00:00" -i a.mp3 '--date=2026-01-02 10:00:00'
+refuse "--speakers=extract"  "--speakers=extract: write --speakers extract" --speakers=extract -i a.mp3
+refuse "--input=a.mp3"       "--input=a.mp3: write --input a.mp3" --input=a.mp3
+refuse "--date= (empty)"     "--date=: write --date VALUE" --date= -i a.mp3
+for flag in verbose cpu gpu force no-diarize; do
+  refuse "--$flag=1"         "--$flag=1: --$flag takes no value" -i a.mp3 --$flag=1
+done
+refuse "a bare -- before -i" "--: put input files after -i; a name that starts with - is given as ./-name" -- -i a.mp3
+refuse "a bare -- after a file" "--: put input files after -i" -i a.mp3 -- b.mp3
+
+# what stays allowed
+rm -f $FAKE_ARGV; $T -i a.mp3 --language=nl --no-diarize </dev/null >out 2>err; rc=$?
+check "a WhisperX option in = form is still passed on" '(( rc == 0 )) && grep -qx -- "--language=nl" $FAKE_ARGV'

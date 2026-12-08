@@ -134,7 +134,7 @@ vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
 vtt-transcribe.sh --model medium -i talk.wav
 ```
 
-The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--device`, as `--cpu` and `--gpu` choose the device, `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
+The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--device`, as `--cpu` and `--gpu` choose the device, `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. `--version` and `--python-version` (and `-V` and `-P`) are errors too: WhisperX would print its version and write no transcript, so run `whisperx --version` for that. The options of this script take their value as the next argument, so `--date=relative` is an error (write `--date relative`), and so is a bare `--`. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
 
 ## Progress and failures
 

@@ -67,7 +67,9 @@
 # --no_align, --return_char_alignments, --speaker_embeddings and --suppress_numerals.
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
 # and so are --device (use --cpu or --gpu), --hf_token (use $HF_TOKEN) and --diarize (on by
-# default), also abbreviated.
+# default), also abbreviated, and so are --version and --python-version (-V, -P), which would
+# print WhisperX's version and no transcript: run whisperx --version for that. The options of
+# this script take their value as the next argument, so --date=WHEN is an error, as is a bare --.
 # Transcribing needs whisperx (uv tool install --python 3.12 whisperx), ffmpeg (brew
 # install ffmpeg) and, with speaker separation, $HF_TOKEN. If any is missing, the script
 # lists all that are, with how to install each, and exits 1 before it does anything. A
@@ -118,7 +120,20 @@ set_mode() {
 # option with its value attached (-ofoo), so the reserved options are refused in every form.
 check_reserved() {
   local stem=${1%%=*} name
+  # This script's own options take their value as the next argument, or none.
+  case $1 in
+    --) die "--: put input files after -i; a name that starts with - is given as ./-name" ;;
+    --date=*|--speakers=*|--input=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
+    --verbose=*|--cpu=*|--gpu=*|--force=*|--no-diarize=*) die "$1: $stem takes no value" ;;
+  esac
   [[ $stem != -[of]* ]] || die "$stem is set by this script"
+  # WhisperX would print its version and exit, and no transcript would follow. A prefix counts
+  # from --vers (--ver is ambiguous with --verbose) and from --py.
+  if [[ $stem == (-V|-P) ]] ||
+     { (( ${#stem} >= 6 )) && [[ --version == $stem* ]] } ||
+     { (( ${#stem} >= 4 )) && [[ --python-version == $stem* ]] }; then
+    die "$stem: this script transcribes; run whisperx $stem for WhisperX's version"
+  fi
   [[ $stem == --?* ]] || return 0
   for name in --output_dir --output_format --print_progress; do
     [[ $name != $stem* ]] || die "$stem is set by this script"
