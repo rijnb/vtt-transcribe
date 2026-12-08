@@ -11,11 +11,13 @@
 #                  or none (relative times, the default).
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   -v            show WhisperX's own output instead of a progress line
+#   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/;
+#                  without it the script stops before transcribing if either exists
 #   --speakers-extract
 #                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
 #                  ("speaker 1, clip 1.mp3", ...) and speakers.txt; type each name after
 #                  its colon. Speaker N is the label SPEAKER_(N-1). Needs ffmpeg and
-#                  diarization; stops if that directory already exists.
+#                  diarization.
 #   --speakers-merge
 #                  no transcription: replace the labels in the VTT with the names in
 #                  speakers.txt. FILE is the audio file or the .vtt itself. Run it again
@@ -26,7 +28,8 @@
 #   -h, --help     show this help (only as the first argument)
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
-# (--speakers-extract adds the .speakers directory).
+# (--speakers-extract adds the .speakers directory). 2 FILEs of the same name are an
+# error, as they would write the same VTT.
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
 #   transcribe.sh meeting.mp3 --speakers-extract --date auto
@@ -77,6 +80,7 @@ set_mode() {
 
 MODE=transcribe   # transcribe | extract | merge
 KEEP_SPEAKERS=0
+FORCE=0
 DIARIZE=1
 VERBOSE=0
 START=none
@@ -88,6 +92,7 @@ while (( $# )); do
     --speakers-merge) set_mode merge ;;
     --speakers-keep) KEEP_SPEAKERS=1 ;;
     --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
+    --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
     --date) (( $# > 1 )) || die "--date needs a value"; START=$2; TRANSCRIBE_OPTS+=($1); shift ;;
     -v) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
     -o|--output_dir|-f|--output_format|--print_progress) die "$1 is set by this script" ;;
@@ -115,6 +120,13 @@ fi
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
 if (( ${#FILES} > 1 )); then
+  if [[ $MODE != merge ]]; then
+    typeset -A seen   # file name -> the FILE with that name
+    for f in "${FILES[@]}"; do
+      [[ -z ${seen[${f:t}]} ]] || die "${seen[${f:t}]} and $f would both write ./${f:t}.vtt"
+      seen[${f:t}]=$f
+    done
+  fi
   integer i=0 rc
   FAILED=()
   for f in "${FILES[@]}"; do
@@ -133,9 +145,12 @@ LOG="$WORK/whisperx.log"
 KEEP_WORK=0
 MONITOR=""
 TMPVTT=""
+DIR="./$RESULT.speakers"
+CLAIMED=0   # 1 while this run owns $DIR and has not filled it yet
 cleanup() {
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; fi
   if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
+  if (( CLAIMED )); then rm -rf "$DIR"; fi
   if (( ! KEEP_WORK )); then rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
@@ -272,11 +287,18 @@ if [[ $MODE == merge ]]; then
   exit 0
 fi
 
-DIR="./$RESULT.speakers"
+if (( FORCE )); then
+  rm -rf "$DIR"
+else
+  [[ ! -e ./$RESULT ]] || die "./$RESULT exists; use --force to overwrite it"
+  # The directory may hold names the user typed, and its names would go on the new labels.
+  [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it, or use --force to remove it"
+fi
 if [[ $MODE == extract ]]; then
-  # The directory may hold names the user typed, so it is never overwritten.
-  [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it or move it away"
   command -v ffmpeg >/dev/null || die "ffmpeg not found"
+  # mkdir claims the directory: of 2 runs of the same file only 1 gets past here.
+  mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
+  CLAIMED=1
 fi
 
 command -v whisperx >/dev/null || die "whisperx not found (uv tool install --python 3.12 whisperx)"
@@ -451,12 +473,15 @@ print "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
-    mv "$WORK/speakers" "$DIR"
+    mv "$WORK/speakers/"* "$DIR/" || die "could not move the clips into $DIR"
+    CLAIMED=0
     print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
       "Then put the names in the VTT and delete the clips with:" \
       "  transcribe.sh ${(q-)INPUT} --speakers-merge"
   else
+    rmdir "$DIR"
+    CLAIMED=0
     print -u2 "No speaker labels in ./$RESULT, so no clips were cut."
   fi
 fi
