@@ -49,19 +49,24 @@
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
 # (-s extract adds the .speakers directory). When transcribing, 2 FILEs of the
 # same name, case ignored, are an error, as they would write the same VTT.
+#
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
 #   vtt-transcribe.sh -i meeting.mp3 -s extract
 #   vtt-transcribe.sh -i meeting.mp3 -s merge
+#
 # Or for a whole folder of recordings:
 #   vtt-transcribe.sh -s extract -i *.mp3
 #   vtt-transcribe.sh -s merge -i *.mp3
+#
 # Defaults: model large-v3, language auto-detected, compute type float16 on a GPU and
 # int8 on the CPU.
+#
 # Other options go to `whisperx` and win over the defaults, e.g.
 #   vtt-transcribe.sh -i meeting.m4a --language nl
 #   vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
 #   vtt-transcribe.sh --model medium -i talk.wav
+#
 # An argument that is neither an option nor a value of one is an error: input files
 # follow -i. WhisperX options take the next argument as their value, except
 # --no_align, --return_char_alignments, --speaker_embeddings and --suppress_numerals.
@@ -74,10 +79,12 @@
 # install ffmpeg) and, with speaker separation, $HF_TOKEN. If any is missing, the script
 # lists all that are, with how to install each, and exits 1 before it does anything. A
 # merge needs none of them.
+#
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
 # given, on huggingface.co). The script checks that access first; offline it warns and
 # goes on with the models in the cache.
+#
 # If WhisperX fails, its full log is kept in a temporary directory whose path is printed
 # (not with -v, where WhisperX writes to the terminal).
 
