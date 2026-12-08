@@ -78,7 +78,7 @@ A folder of files, with clock times from each file's creation time:
 vtt-transcribe.sh *.mp3 --date auto
 ```
 
-With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`.
+With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`. Names that differ only in case, such as `x.mp3` and `X.mp3`, count as the same, as the Mac file system ignores case.
 
 The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops before it transcribes `meeting.mp3`. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. Give `--force` to overwrite the VTT and remove the directory.
 

@@ -33,7 +33,7 @@
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
 # (--speakers-extract adds the .speakers directory). When transcribing, 2 FILEs of the
-# same name are an error, as they would write the same VTT.
+# same name, case ignored, are an error, as they would write the same VTT.
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
 #   vtt-transcribe.sh meeting.mp3 --speakers-extract --date auto
@@ -210,10 +210,10 @@ trap 'exit 143' TERM
 # does not stop the rest.
 if (( ${#FILES} > 1 )); then
   if [[ $MODE != merge ]]; then
-    typeset -A seen   # file name -> the FILE with that name
+    typeset -A seen   # file name in lower case, as APFS ignores case -> the FILE with that name
     for f in "${FILES[@]}"; do
-      [[ -z ${seen[${f:t}]} ]] || die "${seen[${f:t}]} and $f would both write ./${f:t}.vtt"
-      seen[${f:t}]=$f
+      [[ -z ${seen[${(L)f:t}]} ]] || die "${seen[${(L)f:t}]} and $f would both write ./${f:t}.vtt"
+      seen[${(L)f:t}]=$f
     done
   fi
   integer i=0 rc
