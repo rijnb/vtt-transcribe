@@ -160,20 +160,23 @@ if [[ $START != none ]]; then
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 fi
 
-# The tools and the token are checked once, also for a batch: the run of each file gets
-# WhisperX's Python from its parent in VTT_TRANSCRIBE_PY, an internal variable.
+# WhisperX and the token's access, which needs the network, are checked once, also for
+# a batch: the run of each file gets WhisperX's Python on its command line in
+# VTT_TRANSCRIBE_PY, an internal variable that a batch ignores and WhisperX does not get.
+PY=""
+(( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
+unset VTT_TRANSCRIBE_PY
 if [[ $MODE != merge ]]; then
-  PY=${VTT_TRANSCRIBE_PY:-}
+  if [[ $MODE == extract ]]; then command -v ffmpeg >/dev/null || die "ffmpeg not found"; fi
+  # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
+  if (( DIARIZE )); then [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"; fi
   if [[ -z $PY ]]; then
     WHISPERX=$(command -v whisperx) || die "whisperx not found (uv tool install --python 3.12 whisperx)"
     # The launcher's first line names its Python; a /bin/sh trampoline does not.
     PY=$(head -n 1 "$WHISPERX")
     PY=${PY#\#!}
     [[ -x $PY && ${PY:t} == python* ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
-    if [[ $MODE == extract ]]; then command -v ffmpeg >/dev/null || die "ffmpeg not found"; fi
     if (( DIARIZE )); then
-      # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
-      [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"
       # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
       MODEL=pyannote/speaker-diarization-community-1
       for (( i = 1; i <= ${#EXTRA}; i++ )); do
@@ -190,7 +193,6 @@ if [[ $MODE != merge ]]; then
             "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
       fi
     fi
-    export VTT_TRANSCRIBE_PY=$PY
   fi
 fi
 
@@ -240,7 +242,7 @@ if (( ${#FILES} > 1 )); then
   for f in "${FILES[@]}"; do
     print -r -- "[$(( ++i ))/${#FILES}] $f"
     # In the background, so a signal runs the trap at once (see WhisperX below).
-    "$SCRIPT" "$f" "${OPTS[@]}" &
+    VTT_TRANSCRIBE_PY=$PY "$SCRIPT" "$f" "${OPTS[@]}" &
     JOB=$!
     rc=0
     wait $JOB || rc=$?
