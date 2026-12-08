@@ -13,8 +13,9 @@
 #                  or none (relative times, the default).
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   -v             show WhisperX's own output instead of a progress line
-#   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/;
-#                  without it the script stops before transcribing if either exists
+#   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
+#                  but only once the run succeeded; without it the script stops
+#                  before transcribing if either exists
 #   --speakers-extract
 #                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
 #                  ("speaker 1, clip 1.mp3", ...), speakers.txt and original.vtt, a copy
@@ -193,6 +194,7 @@ VTT=""       # WhisperX's transcript in $WORK
 TMPVTT=""
 DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
+OLD=""       # with --force, the earlier $DIR waits in here until this run has filled its own
 cleanup() {
   setopt local_options no_err_return
   trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
@@ -201,6 +203,10 @@ cleanup() {
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
   if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
   if (( CLAIMED )); then rm -rf "$DIR"; fi
+  if [[ -n $OLD ]]; then
+    if [[ -e $OLD/${DIR:t} && ! -e $DIR ]]; then mv "$OLD/${DIR:t}" "$DIR"; fi
+    rmdir "$OLD" 2>/dev/null
+  fi
   if [[ -n $WORK ]]; then
     if (( ! KEEP_WORK )); then rm -rf "$WORK"
     elif [[ -n $VTT ]]; then warn "the transcript is in $VTT"
@@ -380,14 +386,16 @@ if [[ $MODE == merge ]]; then
   exit 0
 fi
 
-if (( FORCE )); then
-  rm -rf "$DIR"
-else
+if (( ! FORCE )); then
   [[ ! -e ./$RESULT ]] || die "./$RESULT exists; use --force to overwrite it"
   # The directory may hold names the user typed, and its names would go on the new labels.
   [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it, or use --force to remove it"
 fi
 if [[ $MODE == extract ]]; then
+  if (( FORCE )) && [[ -e $DIR ]]; then
+    OLD=$(mktemp -d "./.$RESULT.speakers.XXXXXX") || die "cannot write in the current directory"
+    mv "$DIR" "$OLD/" || die "could not move $DIR aside"
+  fi
   # mkdir claims the directory: of 2 runs of the same file only 1 gets past here.
   mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
   CLAIMED=1
@@ -579,4 +587,8 @@ if [[ $MODE == extract ]]; then
     CLAIMED=0
     warn "no speaker labels in ./$RESULT, so no clips were cut"
   fi
+  if [[ -n $OLD ]]; then rm -rf "$OLD"; OLD=""; fi
+elif (( FORCE )); then
+  # Its names were for the transcript just replaced.
+  rm -rf "$DIR"
 fi
