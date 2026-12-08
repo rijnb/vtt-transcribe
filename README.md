@@ -31,7 +31,9 @@ WEBVTT - 2026-12-08
 - macOS and zsh.
 - WhisperX, installed with `uv tool install --python 3.12 whisperx`.
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no check. With `--no-diarize` you need no token.
-- `ffmpeg` on `PATH` for `-s extract`.
+- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, and `-s extract` cuts the clips with it.
+
+If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) needs none of these.
 
 ## Install
 

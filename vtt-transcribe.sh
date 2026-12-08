@@ -68,6 +68,10 @@
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
 # and so are --device (use --cpu or --gpu), --hf_token (use $HF_TOKEN) and --diarize (on by
 # default), also abbreviated.
+# Transcribing needs whisperx (uv tool install --python 3.12 whisperx), ffmpeg (brew
+# install ffmpeg) and, with speaker separation, $HF_TOKEN. If any is missing, the script
+# lists all that are, with how to install each, and exits 1 before it does anything. A
+# merge needs none of them.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
 # given, on huggingface.co). The script checks that access first; offline it warns and
@@ -229,48 +233,71 @@ if [[ $MODE != merge* ]]; then
   esac
 fi
 
-# WhisperX and the token's access are checked once, also for
-# a batch: the run of each file gets WhisperX's Python on its command line in
-# VTT_TRANSCRIBE_PY, an internal variable that a batch ignores and WhisperX does not get.
+# The tools and the token are checked once, also for a batch: the run of each file gets
+# WhisperX's Python on its command line in VTT_TRANSCRIBE_PY, an internal variable that a
+# batch ignores and WhisperX does not get.
 PY=""
 (( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
 unset VTT_TRANSCRIBE_PY
 if [[ $MODE != merge* ]]; then
-  if [[ $MODE == extract ]]; then command -v ffmpeg >/dev/null || die "ffmpeg not found"; fi
+  if (( DIARIZE )); then
+    # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
+    MODEL=pyannote/speaker-diarization-community-1
+    for (( i = 1; i <= ${#EXTRA}; i++ )); do
+      stem=${EXTRA[i]%%=*}
+      [[ $stem == --diarize_* && --diarize_model == $stem* ]] || continue
+      if [[ $EXTRA[i] == *=* ]]; then MODEL=${EXTRA[i]#*=}; else MODEL=$EXTRA[++i]; fi
+    done
+    [[ -n $MODEL ]] || die "--diarize_model needs a value"
+  fi
+  # Everything that is missing is reported at once, with how to install it. ffmpeg is always
+  # needed: WhisperX decodes the audio with it.
+  missing=()
+  nl=$'\n    '
+  if [[ -z $PY ]] && ! command -v whisperx >/dev/null; then
+    if command -v uv >/dev/null; then
+      missing+=("whisperx not found. Install it with:${nl}uv tool install --python 3.12 whisperx")
+    else
+      missing+=("whisperx not found, and uv, which installs it, is missing too. Install uv first with:${nl}brew install uv \
+(or see https://docs.astral.sh/uv/getting-started/installation/), then install whisperx with:${nl}uv tool install --python 3.12 whisperx")
+    fi
+  fi
+  command -v ffmpeg >/dev/null ||
+    missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${nl}brew install ffmpeg")
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
-  if (( DIARIZE )); then [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"; fi
+  if (( DIARIZE )) && [[ -z ${HF_TOKEN:-} ]]; then
+    accept=""
+    [[ -e $MODEL ]] || accept=", accept the conditions at${nl}https://huggingface.co/$MODEL,"
+    missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${nl}https://huggingface.co/settings/tokens$accept \
+then run: export HF_TOKEN=<the token>${nl}Or use --no-diarize.")
+  fi
+  if (( ${#missing} )); then
+    warn "cannot start, missing:"
+    print -ru2 -l -- "${(@)missing/#/  }"
+    exit 1
+  fi
   if [[ -z $PY ]]; then
-    WHISPERX=$(command -v whisperx) || die "whisperx not found (uv tool install --python 3.12 whisperx)"
+    WHISPERX=$(command -v whisperx)
     # The launcher's first line names its Python; a /bin/sh trampoline does not.
     PY=$(head -n 1 "$WHISPERX")
     PY=${PY#\#!}
     [[ -x $PY && ${PY:t} == python* ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
-    if (( DIARIZE )); then
-      # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
-      MODEL=pyannote/speaker-diarization-community-1
-      for (( i = 1; i <= ${#EXTRA}; i++ )); do
-        stem=${EXTRA[i]%%=*}
-        [[ $stem == --diarize_* && --diarize_model == $stem* ]] || continue
-        if [[ $EXTRA[i] == *=* ]]; then MODEL=${EXTRA[i]#*=}; else MODEL=$EXTRA[++i]; fi
-      done
-      [[ -n $MODEL ]] || die "--diarize_model needs a value"
-      # A local copy of the model needs no access; a name goes into a Python string.
-      if [[ ! -e $MODEL ]]; then
-        lit=${${MODEL//\\/\\\\}//\'/\\\'}
-        # Exit 2: the hub says no (a gated model is a RepositoryNotFoundError too). Any other
-        # failure, such as no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
-        integer hf=0
-        "$PY" -P -c "
+    # A local copy of the model needs no access; a name goes into a Python string.
+    if (( DIARIZE )) && [[ ! -e $MODEL ]]; then
+      lit=${${MODEL//\\/\\\\}//\'/\\\'}
+      # Exit 2: the hub says no (a gated model is a RepositoryNotFoundError too). Any other
+      # failure, such as no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
+      integer hf=0
+      "$PY" -P -c "
 import sys
 from huggingface_hub import auth_check
 from huggingface_hub.errors import RepositoryNotFoundError
 try: auth_check('$lit')
 except RepositoryNotFoundError: sys.exit(2)" >/dev/null 2>&1 || hf=$?
-        (( hf != 2 )) || die "HF_TOKEN has no access to $MODEL;" \
-          "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
-        (( hf == 0 )) || warn "could not reach huggingface.co to check HF_TOKEN's access to $MODEL;" \
-          "going on with the models in the cache"
-      fi
+      (( hf != 2 )) || die "HF_TOKEN has no access to $MODEL;" \
+        "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+      (( hf == 0 )) || warn "could not reach huggingface.co to check HF_TOKEN's access to $MODEL;" \
+        "going on with the models in the cache"
     fi
   fi
 fi
