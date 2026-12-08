@@ -15,13 +15,15 @@
 #                  without it the script stops before transcribing if either exists
 #   --speakers-extract
 #                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
-#                  ("speaker 1, clip 1.mp3", ...) and speakers.txt; type each name after
-#                  its colon. Speaker N is the label SPEAKER_(N-1). Needs ffmpeg and
-#                  diarization.
+#                  ("speaker 1, clip 1.mp3", ...), speakers.txt and original.vtt, a copy
+#                  of the VTT; type each name after its colon in speakers.txt. Speaker N
+#                  is the label SPEAKER_(N-1). Needs ffmpeg and diarization.
 #   --speakers-merge
-#                  no transcription: replace the labels in the VTT with the names in
-#                  speakers.txt. FILE is the audio file or the .vtt itself. Run it again
-#                  after naming more speakers; exits 1 while a label has no name.
+#                  no transcription: write the VTT again from original.vtt, with the
+#                  names in speakers.txt on the labels. FILE is the audio file, which
+#                  may be gone by now, or the .vtt itself. Run it again after naming
+#                  more speakers or correcting a name; exits 1 while a label has no name.
+#                  A merge overwrites the VTT, so edit it by hand only once naming is done.
 #   --speakers-keep
 #                  with --speakers-merge: keep the .speakers directory, which is
 #                  otherwise deleted once every speaker has a name
@@ -64,7 +66,6 @@ fi
 # The leading arguments are the input files, wildcards already expanded by the shell.
 FILES=()
 while (( $# )) && [[ -f $1 || $1 != -* ]]; do
-  [[ -f $1 ]] || die "no such file: $1 (try --help)"
   FILES+=("$1")
   shift
 done
@@ -117,6 +118,10 @@ done
 (( ! KEEP_SPEAKERS )) || [[ $MODE == merge ]] || die "--speakers-keep needs --speakers-merge"
 [[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers-extract needs speaker separation, not --no-diarize"
 [[ $MODE == merge && -n $TRANSCRIBE_OPTS ]] && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
+# A merge needs only the VTT, so its audio file may be gone.
+if [[ $MODE != merge ]]; then
+  for f in "${FILES[@]}"; do [[ -f $f ]] || die "no such file: $f (try --help)"; done
+fi
 
 START_DATE=""
 START_SECS=""
@@ -264,15 +269,25 @@ cut_clips() {
   done <<< $plan
 }
 
-# Replaces the labels of the named speakers in the VTT with their names.
+# Writes the VTT again with the names in speakers.txt on the labels. It starts from the
+# copy --speakers-extract keeps, so a name can be corrected and merged again.
 merge_speakers() {
   setopt local_options extended_glob
-  local vtt dir line name n merged left verb
+  local vtt dir src line name n verb
+  integer named=0 total=0
+  local -a left
   local -A names
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
   [[ -f $vtt ]] || die "no such file: $vtt"
+  # A full merge deletes the directory and leaves no label.
+  if [[ ! -e $dir ]] && ! grep -q '^\[SPEAKER_[0-9]*\]: ' "$vtt"; then
+    print -r -- "$vtt is already merged"
+    return 0
+  fi
   [[ -f $dir/speakers.txt ]] || die "no such file: $dir/speakers.txt"
+  src=$vtt
+  if [[ -f $dir/original.vtt ]]; then src=$dir/original.vtt; fi
 
   : > "$WORK/names"
   while IFS= read -r line || [[ -n $line ]]; do
@@ -285,47 +300,42 @@ merge_speakers() {
     (( n >= 1 )) || die "$dir/speakers.txt: speakers count from 1, got: $line"
     (( ! ${+names[$n]} )) || die "$dir/speakers.txt: speaker $n appears twice"
     names[$n]=$name
+    total+=1
+    [[ -n $name ]] || continue
+    named+=1
     # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
-    [[ -z $name ]] || print -r -- "$n"$'\t'"$name" >> "$WORK/names"
+    print -r -- "$n"$'\t'"$name" >> "$WORK/names"
   done < "$dir/speakers.txt"
 
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
   chmod $(/usr/bin/stat -f %Lp "$vtt") "$TMPVTT"
-  awk -v map="$WORK/names" -v cnt="$WORK/count" '
+  awk -v map="$WORK/names" '
     BEGIN {
       while ((getline line < map) > 0) {
         t = index(line, "\t")
         name[substr(line, 1, t - 1) + 0] = substr(line, t + 1)
       }
     }
-    {
-      if (match($0, /^\[SPEAKER_[0-9]+\]: /)) {
-        len = RLENGTH
-        n = substr($0, 10, len - 12) + 1
-        if (n in name) {
-          $0 = "[" name[n] "]: " substr($0, len + 1)
-          if (!(n in done)) { done[n]; merged++ }
-        }
-      }
-      print
+    match($0, /^\[SPEAKER_[0-9]+\]: /) {
+      n = substr($0, 10, RLENGTH - 12) + 1
+      if (n in name) $0 = "[" name[n] "]: " substr($0, RLENGTH + 1)
     }
-    END { print merged + 0 > cnt }' "$vtt" > "$TMPVTT" || die "could not rewrite $vtt"
-  merged=$(<"$WORK/count")
+    { print }' "$src" > "$TMPVTT" || die "could not rewrite $vtt"
   mv -f "$TMPVTT" "$vtt"
   TMPVTT=""
+  print -r -- "Wrote: $vtt with $named of $total speakers named"
 
   left=($(awk '
     /^\[SPEAKER_[0-9]+\]: / { n = substr($0, 10, index($0, "]") - 10) + 1; left[n]; if (n > max) max = n }
     END { for (i = 1; i <= max; i++) if (i in left) print i }' "$vtt"))
   if (( ${#left} )); then
     (( ${#left} == 1 )) && verb=has || verb=have
-    die "${(j:, :)${(@)left/#/speaker }} $verb no name in $dir/speakers.txt"
+    die "${(j:, :)${(@)left/#/speaker }} $verb no name yet; type it in $dir/speakers.txt and merge again"
   fi
-  print "Merged $merged speakers into $vtt"
   if (( ! KEEP_SPEAKERS )); then
     rm -rf "$dir"
-    print "Removed $dir"
+    print -r -- "Removed $dir"
   fi
 }
 
@@ -520,7 +530,9 @@ print "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
-    mv "$WORK/speakers/"* "$DIR/" || die "could not move the clips into $DIR"
+    # The VTT before any names, which --speakers-merge starts from every time.
+    cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
+      die "could not move the clips into $DIR"
     CLAIMED=0
     print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
