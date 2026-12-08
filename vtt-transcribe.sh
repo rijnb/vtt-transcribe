@@ -12,7 +12,7 @@
 #                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time)
 #                  or none (relative times, the default).
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
-#   -v            show WhisperX's own output instead of a progress line
+#   -v             show WhisperX's own output instead of a progress line
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/;
 #                  without it the script stops before transcribing if either exists
 #   --speakers-extract
@@ -63,7 +63,8 @@ usage() {
     NR > 1 && !/^#/ { exit }
     NR > 1 { sub(/^# ?/, ""); gsub(/vtt-transcribe\.sh/, name); print }' "$SCRIPT"
 }
-die() { print -ru2 -- "${SCRIPT:t}: $*"; exit 1; }
+warn() { print -ru2 -- "${SCRIPT:t}: $*"; }
+die() { warn "$@"; exit 1; }
 
 if (( $# == 0 )) || [[ $1 == (-h|--help) ]]; then
   usage
@@ -79,7 +80,8 @@ done
 (( ${#FILES} )) || die "no FILE given (try --help)"
 OPTS=("$@")
 INPUT=$FILES[1]
-FILE=${INPUT:a}   # absolute, so a name starting with '-' is not read as an option
+FILE=$INPUT
+[[ $FILE != -* ]] || FILE=./$FILE   # so a name starting with '-' is not read as an option
 RESULT="${INPUT:t}.vtt"
 
 set_mode() {
@@ -437,60 +439,57 @@ log_state() {
 
 mmss() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
 
-# On a terminal: every step on its own line, done steps with their time, the
-# current one with its percentage, time left and time so far, the rest dimmed.
-draw_steps() {
-  local text
-  integer i left
-  (( drawn )) && print -nu2 $'\e['$n'A'
-  drawn=1
-  for (( i = 1; i <= n; i++ )); do
-    if (( i < cur )); then
-      text="✓ ${(r:44:)STEP_NAMES[i]} $(mmss $(( began[i+1] - began[i] )))"
-    elif (( i == cur )); then
-      text="▸ ${(r:44:)STEP_NAMES[i]}"
-      if [[ -n $pct ]]; then
-        text+=" ${pct%.*}%,"
-        # Assumes the step keeps the pace it had so far.
-        if (( pct >= 1 && pct < 100 )); then
-          left=$(( (SECONDS - began[i]) * (100 - pct) / pct ))
-          text+=" about $(mmss $left) left,"
-        fi
-      fi
-      text+=" $(mmss $(( SECONDS - began[i] ))) so far"
-    else
-      text=$'  \e[2m'"$STEP_NAMES[i]"$'\e[0m'
-    fi
-    print -ru2 -- $'\r\e[K'"$text"
-  done
-}
-
-# Runs until signalled: USR1 when WhisperX succeeded, TERM otherwise. Elsewhere than
-# on a terminal it prints one line per step as the step starts.
+# Runs until signalled: USR1 when WhisperX succeeded, TERM otherwise. On a terminal it
+# shows every step on its own line, done steps with their time, the current one with
+# its percentage, time left and time so far, the rest dimmed. Elsewhere it prints one
+# line per step as the step starts.
 show_progress() {
-  local key pct stop=""
+  local key pct text stop=""
   local -a began=($SECONDS)   # began[i]: when step i started
-  integer n=${#STEP_KEYS} cur=1 next drawn=0
+  integer n=${#STEP_KEYS} cur=1 next i left drawn=0
   trap 'stop=done' USR1
   trap 'stop=failed' TERM
   [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[1] (0:00)"
-  while [[ -z $stop ]]; do
-    IFS=$'\t' read -r key pct <<< "$(log_state)"
-    next=${STEP_KEYS[(ie)$key]}   # n + 1 for an unknown or empty key: no change
-    if (( next > cur && next <= n )); then
-      # A step WhisperX skipped starts and ends now.
-      while (( cur < next )); do began[++cur]=$SECONDS; done
-      [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[cur] ($(mmss $(( SECONDS - began[1] ))))"
+  while [[ $stop != failed ]]; do
+    if [[ $stop == done ]]; then
+      began[n+1]=$SECONDS   # the last step ends now
+      cur=n+1
+    else
+      IFS=$'\t' read -r key pct <<< "$(log_state)"
+      next=${STEP_KEYS[(ie)$key]}   # n + 1 for an unknown or empty key: no change
+      if (( next > cur && next <= n )); then
+        # A step WhisperX skipped starts and ends now.
+        while (( cur < next )); do began[++cur]=$SECONDS; done
+        [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[cur] ($(mmss $(( SECONDS - began[1] ))))"
+      fi
     fi
-    if [[ -t 2 ]]; then draw_steps; fi
+    if [[ -t 2 ]]; then
+      (( drawn )) && print -nu2 $'\e['$n'A'
+      drawn=1
+      for (( i = 1; i <= n; i++ )); do
+        if (( i < cur )); then
+          text="✓ ${(r:44:)STEP_NAMES[i]} $(mmss $(( began[i+1] - began[i] )))"
+        elif (( i == cur )); then
+          text="▸ ${(r:44:)STEP_NAMES[i]}"
+          if [[ -n $pct ]]; then
+            text+=" ${pct%.*}%,"
+            # Assumes the step keeps the pace it had so far.
+            if (( pct >= 1 && pct < 100 )); then
+              left=$(( (SECONDS - began[i]) * (100 - pct) / pct ))
+              text+=" about $(mmss $left) left,"
+            fi
+          fi
+          text+=" $(mmss $(( SECONDS - began[i] ))) so far"
+        else
+          text=$'  \e[2m'"$STEP_NAMES[i]"$'\e[0m'
+        fi
+        print -ru2 -- $'\r\e[K'"$text"
+      done
+    fi
+    (( cur <= n )) || return 0   # all done, and drawn so
     # wait, unlike sleep, returns as soon as a signal comes in.
     sleep 1 & wait $! || true
   done
-  if [[ $stop == done && -t 2 ]]; then
-    began[n+1]=$SECONDS
-    cur=n+1
-    draw_steps
-  fi
 }
 
 # WhisperX runs in the background and the script waits for it: zsh runs a trap only
@@ -546,7 +545,7 @@ awk -v off="$START_SECS" -v date="$START_DATE" -v timing="$TIMING" '
 mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT; the transcript is in $VTT"
 TMPVTT=""
 KEEP_WORK=0
-print "Wrote: ./$RESULT"
+print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
@@ -554,13 +553,13 @@ if [[ $MODE == extract ]]; then
     cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"
     CLAIMED=0
-    print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
+    print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
       "Then put the names in the VTT and delete the clips with:" \
       "  ${SCRIPT:t} ${(q-)INPUT} --speakers-merge"
   else
     rmdir "$DIR"
     CLAIMED=0
-    print -u2 "No speaker labels in ./$RESULT, so no clips were cut."
+    warn "no speaker labels in ./$RESULT, so no clips were cut"
   fi
 fi
