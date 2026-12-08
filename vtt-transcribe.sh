@@ -426,24 +426,30 @@ fi
 
 VTTS=("$WORK"/*.vtt(N))
 (( ${#VTTS} == 1 )) || { KEEP_WORK=1; die "no VTT written, see $LOG"; }
-# Clips are cut at the relative times, so this comes before the --date rewrite.
-if [[ $MODE == extract ]]; then cut_clips "$VTTS[1]"; fi
-if [[ -n $START_SECS ]]; then
-  # WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
-  awk -v off=$START_SECS -v date=$START_DATE '
-    function clock(t,   n, p, s) {
-      n = split(t, p, /[:.]/)
-      s = (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + off
-      return sprintf("%02d:%02d:%02d.%s", int(s / 3600), int(s / 60) % 60, s % 60, p[n])
-    }
-    NR == 1 && date != "" { $0 = "WEBVTT - " date }
-    / --> / { $1 = clock($1); $3 = clock($3) }
-    { print }' "$VTTS[1]" > "$WORK/clock.vtt" || die "could not rewrite cue times"
-  VTTS=("$WORK/clock.vtt")
-fi
-mv -f "$VTTS[1]" "./$RESULT"
+VTT=$VTTS[1]   # relative cue times, which the clips are cut at
+
+# The transcript is done, so until ./$RESULT is written any failure keeps $WORK.
+# A temporary file in the current directory makes the final mv a rename.
+KEEP_WORK=1
+TMPVTT=$(mktemp "./.$RESULT.XXXXXX") || die "cannot write in the current directory; the transcript is in $VTT"
+chmod $(/usr/bin/stat -f %Lp "$VTT") "$TMPVTT"
+# WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
+# Without --date this copies the VTT as it is.
+awk -v off="$START_SECS" -v date="$START_DATE" '
+  function clock(t,   n, p, s) {
+    n = split(t, p, /[:.]/)
+    s = (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + off
+    return sprintf("%02d:%02d:%02d.%s", int(s / 3600), int(s / 60) % 60, s % 60, p[n])
+  }
+  NR == 1 && date != "" { $0 = "WEBVTT - " date }
+  off != "" && / --> / { $1 = clock($1); $3 = clock($3) }
+  { print }' "$VTT" > "$TMPVTT" || die "could not write ./$RESULT; the transcript is in $VTT"
+mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT; the transcript is in $VTT"
+TMPVTT=""
+KEEP_WORK=0
 print "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
+  cut_clips "$VTT"
   if (( NSPEAKERS )); then
     mv "$WORK/speakers" "$DIR"
     print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
