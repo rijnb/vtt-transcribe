@@ -267,8 +267,8 @@ if [[ $MODE != merge* ]]; then
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
   if (( DIARIZE )) && [[ -z ${HF_TOKEN:-} ]]; then
     accept=""
-    [[ -e $MODEL ]] || accept=", accept the conditions at${nl}https://huggingface.co/$MODEL,"
-    missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${nl}https://huggingface.co/settings/tokens$accept \
+    [[ -e $MODEL ]] || accept=", accept the conditions at${nl}https://huggingface.co/$MODEL"
+    missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${nl}https://huggingface.co/settings/tokens$accept, \
 then run: export HF_TOKEN=<the token>${nl}Or use --no-diarize.")
   fi
   if (( ${#missing} )); then

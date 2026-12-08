@@ -25,11 +25,13 @@ PATH=$STUBS/no-ffmpeg:/usr/bin:/bin go -i a.mp3 --no-diarize
 check "only ffmpeg missing, --no-diarize: reported all the same" '(( rc == 1 )) && grep -q "^  ffmpeg not found" err'
 HF_TOKEN= go -i a.mp3
 check "only the token missing" '(( rc == 1 )) && grep -q "^  HF_TOKEN is not set" err && ! grep -q "ffmpeg\|whisperx not" err && [[ ! -f $FAKE_HFLOG ]]'
+check "  the token hint has a comma before \"then run:\" (default model)" 'grep -q "speaker-diarization-community-1, then run: export HF_TOKEN" err'
 HF_TOKEN= go -i a.mp3 --diarize_model pyannote/speaker-diarization-3.1
 check "the token hint names the diarize model in use" '(( rc == 1 )) && grep -q "https://huggingface.co/pyannote/speaker-diarization-3.1" err'
 mkdir -p localmodel
 HF_TOKEN= go -i a.mp3 --diarize_model localmodel
 check "a local model needs no conditions, only the token" '(( rc == 1 )) && grep -q "^  HF_TOKEN is not set" err && ! grep -q "accept the conditions" err'
+check "  and a comma before \"then run:\" there, too" 'grep -q "huggingface.co/settings/tokens, then run: export HF_TOKEN" err'
 HF_TOKEN= go -i a.mp3 --no-diarize
 check "--no-diarize: no token needed" '(( rc == 0 )) && [[ -f a.mp3.vtt ]]'
 rm -f a.mp3.vtt
