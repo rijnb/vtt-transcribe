@@ -2,52 +2,66 @@
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
 # macOS only.
 #
-# Usage: vtt-transcribe.sh [-h] FILE... [options] [whisperx args...]
-#        vtt-transcribe.sh FILE... --speakers-merge [--speakers-keep]
-# The files come first, then the options.
-#   FILE...        one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
-#                  *.mp3; each is done in turn, and a failure does not stop the rest
+# Usage: vtt-transcribe.sh [options] -i FILE... [whisperx args...]
+#        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
+# The options and -i FILE... can come in any order.
+#   -i, --input FILE...
+#                  one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
+#                  -i *.mp3: it takes every argument up to the next one that starts with
+#                  '-', and can be given more than once. Each file is done in turn, and a
+#                  failure does not stop the rest. A file name that starts with '-' is
+#                  given as ./-name.
 #   --no-diarize   skip speaker separation (no Hugging Face token needed)
-#   --date WHEN    cue times are clock times from WHEN instead of from 00:00;
-#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time)
-#                  or none (relative times, the default).
+#   -d, --date WHEN
+#                  cue times are clock times from WHEN instead of from 00:00;
+#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time) or
+#                  relative (times from 00:00; none is the same). The default is auto; when
+#                  the creation time cannot be read, the default falls back to relative
+#                  with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
-#   -v             show WhisperX's own output instead of a progress line
+#   -v, --verbose  show WhisperX's own output instead of a progress line
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
 #                  but only once the new VTT is written; without it the script stops
 #                  before transcribing if either exists
-#   --speakers-extract
-#                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
-#                  ("speaker 1, clip 1.mp3", ...), speakers.txt and original.vtt, a copy
-#                  of the VTT; type each name after its colon in speakers.txt. Speaker N
-#                  is the label SPEAKER_(N-1). Needs ffmpeg and diarization.
-#   --speakers-merge
-#                  no transcription: write the VTT again from original.vtt, with the
-#                  names in speakers.txt on the labels. FILE is the audio file, which
-#                  may be gone by now, or the .vtt itself. Run it again after naming
-#                  more speakers or correcting a name; exits 1 while a label has no name.
-#                  A merge overwrites the VTT, so edit it by hand only once naming is done.
-#   --speakers-keep
-#                  with --speakers-merge: keep the .speakers directory, which is
-#                  otherwise deleted once every speaker has a name
+#   -s, --speakers MODE
+#                  put names on the speakers, in 2 steps:
+#                  extract   also write ./<FILE name>.vtt.speakers/ with up to 2 clips of
+#                            each speaker ("speaker 1, clip 1.mp3", ...), speakers.txt and
+#                            original.vtt, a copy of the VTT; type each name after its
+#                            colon in speakers.txt. Speaker N is the label SPEAKER_(N-1).
+#                            Needs ffmpeg and diarization.
+#                  merge     no transcription: write the VTT again from original.vtt, with
+#                            the names in speakers.txt on the labels. FILE is the audio
+#                            file, which may be gone by now, or the .vtt itself. Run it
+#                            again after naming more speakers or correcting a name; exits
+#                            1 while a label has no name. A merge overwrites the VTT, so
+#                            edit it by hand only once naming is done. Once every speaker
+#                            has a name, the .speakers directory is deleted.
+#                  merge-keep-files
+#                            as merge, but keep the .speakers directory
+#                  A merge takes no transcription options: not -d, -v, --force,
+#                  --no-diarize or a WhisperX option.
 #   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
-# (--speakers-extract adds the .speakers directory). When transcribing, 2 FILEs of the
+# (-s extract adds the .speakers directory). When transcribing, 2 FILEs of the
 # same name, case ignored, are an error, as they would write the same VTT.
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
-#   vtt-transcribe.sh meeting.mp3 --speakers-extract --date auto
-#   vtt-transcribe.sh meeting.mp3 --speakers-merge
+#   vtt-transcribe.sh -i meeting.mp3 -s extract
+#   vtt-transcribe.sh -i meeting.mp3 -s merge
 # Or for a whole folder of recordings:
-#   vtt-transcribe.sh *.mp3 --speakers-extract --date auto
-#   vtt-transcribe.sh *.mp3 --speakers-merge
+#   vtt-transcribe.sh -s extract -i *.mp3
+#   vtt-transcribe.sh -s merge -i *.mp3
 # Defaults: model large-v3, CPU with int8, language auto-detected; speaker separation
 # runs on the Mac GPU when there is one.
 # Other options go to `whisperx` and win over the defaults, e.g.
-#   vtt-transcribe.sh meeting.m4a --language nl
-#   vtt-transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
-#   vtt-transcribe.sh talk.wav --model medium
+#   vtt-transcribe.sh -i meeting.m4a --language nl
+#   vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
+#   vtt-transcribe.sh --model medium -i talk.wav
+# An argument that is neither an option nor a value of one is an error: input files
+# follow -i. WhisperX options take the next argument as their value, except
+# --no_align, --return_char_alignments, --speaker_embeddings and --suppress_numerals.
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
 # and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
@@ -70,27 +84,26 @@ usage() {
 warn() { print -ru2 -- "${SCRIPT:t}: $*"; }
 die() { warn "$@"; exit 1; }
 
-if (( $# == 0 )) || [[ $1 == (-h|--help) ]]; then
+zmodload zsh/datetime   # strftime
+
+# -h anywhere shows the help, even after an argument that would be an error.
+if (( $# == 0 )) || (( ${argv[(I)(-h|--help)]} )); then
   usage
   exit 0
 fi
 
-# The leading arguments are the input files, wildcards already expanded by the shell.
-FILES=()
-while (( $# )) && [[ -f $1 || $1 != -* ]]; do
-  FILES+=("$1")
-  shift
-done
-(( ${#FILES} )) || die "no FILE given (try --help)"
-OPTS=("$@")
-INPUT=$FILES[1]
-FILE=$INPUT
-[[ $FILE != -* ]] || FILE=./$FILE   # so a name starting with '-' is not read as an option
-RESULT="${INPUT:t}.vtt"
-
+# MODE is what the run does: transcribe, or with --speakers extract, merge or merge-keep.
+MODE=transcribe
 set_mode() {
-  [[ $MODE == transcribe || $MODE == $1 ]] || die "--speakers-$MODE and --speakers-$1 exclude each other"
-  MODE=$1
+  local new
+  case $1 in
+    extract|merge) new=$1 ;;
+    merge-keep-files) new=merge-keep ;;
+    *) die "--speakers wants extract, merge or merge-keep-files, not: $1" ;;
+  esac
+  [[ $MODE == transcribe || $MODE == $new ]] ||
+    die "--speakers wants 1 mode, not both ${MODE/merge-keep/merge-keep-files} and $1"
+  MODE=$new
 }
 
 # WhisperX's argparse takes --name=value and any unique prefix of a name, and a short
@@ -106,38 +119,65 @@ check_reserved() {
   [[ --diarize != $stem* ]] || die "$stem: diarization is on by default; use --no-diarize to skip it"
 }
 
-MODE=transcribe   # transcribe | extract | merge
-KEEP_SPEAKERS=0
+# WhisperX's options that take no value. Any other WhisperX option takes the next argument
+# as its value, which is how a stray argument is told from the value of an option.
+WHISPERX_FLAGS=(--no_align --return_char_alignments --speaker_embeddings --suppress_numerals)
+takes_value() {
+  local flag
+  [[ $1 != *=* ]] || return 1
+  if [[ $1 == --?* ]]; then
+    for flag in $WHISPERX_FLAGS; do [[ $flag != $1* ]] || return 1; done   # a prefix counts, too
+  fi
+  return 0
+}
+
+FILES=()
+OPTS=()              # everything but the files: the run of each file of a batch gets these
+EXTRA=()             # the options for WhisperX
+TRANSCRIBE_OPTS=()   # what a merge must not get
 FORCE=0
 DIARIZE=1
 VERBOSE=0
-START=none
-EXTRA=()
-TRANSCRIBE_OPTS=()   # what --speakers-merge must not get
+WHEN=                # --date, empty if not given, which means auto
 while (( $# )); do
   case $1 in
-    -h|--help) usage; exit 0 ;;
-    --speakers-extract) set_mode extract ;;
-    --speakers-merge) set_mode merge ;;
-    --speakers-keep) KEEP_SPEAKERS=1 ;;
+    -i|--input)
+      opt=$1
+      shift
+      (( $# )) && [[ $1 != -* ]] || die "$opt needs a FILE"
+      while (( $# )) && [[ $1 != -* ]]; do FILES+=("$1"); shift; done
+      continue ;;
+  esac
+  OPTS+=("$1")
+  case $1 in
+    -s|--speakers)
+      (( $# > 1 )) || die "$1 needs a value"
+      set_mode "$2"
+      OPTS+=("$2"); shift ;;
+    -d|--date)
+      (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"
+      WHEN=$2
+      TRANSCRIBE_OPTS+=($1)
+      OPTS+=("$2"); shift ;;
+    -v|--verbose) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
     --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
     --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
-    --date)
-      (( $# > 1 )) || die "--date needs a value"
-      START=$2
-      [[ $START == none ]] || TRANSCRIBE_OPTS+=($1)
-      shift ;;
-    -v) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
-    *) check_reserved "$1"; EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1") ;;
+    -*)
+      check_reserved "$1"
+      EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1")
+      if takes_value "$1" && (( $# > 1 )); then EXTRA+=("$2"); OPTS+=("$2"); shift; fi ;;
+    *) die "$1: put input files after -i" ;;
   esac
   shift
 done
 
-(( ! KEEP_SPEAKERS )) || [[ $MODE == merge ]] || die "--speakers-keep needs --speakers-merge"
-[[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers-extract needs speaker separation, not --no-diarize"
-[[ $MODE == merge ]] && (( ${#TRANSCRIBE_OPTS} )) && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
+(( ${#FILES} )) || die "no input files; give them with -i FILE... (try --help)"
+FILE=$FILES[1]
+RESULT="${FILE:t}.vtt"
+[[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers extract needs speaker separation, not --no-diarize"
+[[ $MODE == merge* ]] && (( ${#TRANSCRIBE_OPTS} )) && die "a merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
 # A merge needs only the VTT, so its audio file may be gone.
-if [[ $MODE != merge ]]; then
+if [[ $MODE != merge* ]]; then
   for f in "${FILES[@]}"; do
     [[ -f $f ]] || die "no such file: $f (try --help)"
     (( ! FORCE )) || continue
@@ -145,20 +185,38 @@ if [[ $MODE != merge ]]; then
     # hold names, and a .speakers directory would put its names on the new labels.
     [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
     [[ ! -e ./${f:t}.vtt.speakers ]] ||
-      die "./${f:t}.vtt.speakers exists; run --speakers-merge on it, or use --force to remove it"
+      die "./${f:t}.vtt.speakers exists; run --speakers merge on it, or use --force to remove it"
   done
 fi
 
 START_DATE=""
 START_SECS=""
-if [[ $START != none ]]; then
-  # Birth time: recorders create the file when recording starts.
-  [[ $START == auto ]] && START=$(/usr/bin/stat -f %SB -t '%F %T' "$FILE")
-  [[ $START =~ '^(([0-9]{4}-[0-9]{2}-[0-9]{2}) )?([0-9]{2}):([0-9]{2}):([0-9]{2})$' ]] &&
+set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"
+  [[ $1 =~ '^(([0-9]{4}-[0-9]{2}-[0-9]{2}) )?([0-9]{2}):([0-9]{2}):([0-9]{2})$' ]] &&
     (( match[3] < 24 && match[4] < 60 && match[5] < 60 )) ||
-    die "--date wants \"[YYYY-MM-DD] HH:MM:SS\", auto or none, not: $START"
+    die "--date wants \"[YYYY-MM-DD] HH:MM:SS\", auto, relative or none, not: $1"
   START_DATE=$match[2]
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
+}
+if [[ $MODE != merge* ]]; then
+  case ${WHEN:-auto} in
+    relative|none) ;;
+    # A batch has this done in the run of each file. Birth time: recorders create the file
+    # when recording starts.
+    auto)
+      if (( ${#FILES} == 1 )); then
+        integer birth
+        birth=$(/usr/bin/stat -f %B "$FILE" 2>/dev/null) || birth=0
+        if (( birth > 0 )); then
+          strftime -s WHEN '%F %T' $birth
+          set_start "$WHEN"
+        else
+          [[ -z $WHEN ]] || die "cannot read the creation time of $FILE; give --date HH:MM:SS or --date relative"
+          warn "cannot read the creation time of $FILE; using relative cue times"
+        fi
+      fi ;;
+    *) set_start "$WHEN" ;;
+  esac
 fi
 
 # WhisperX and the token's access are checked once, also for
@@ -167,7 +225,7 @@ fi
 PY=""
 (( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
 unset VTT_TRANSCRIBE_PY
-if [[ $MODE != merge ]]; then
+if [[ $MODE != merge* ]]; then
   if [[ $MODE == extract ]]; then command -v ffmpeg >/dev/null || die "ffmpeg not found"; fi
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
   if (( DIARIZE )); then [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"; fi
@@ -236,7 +294,7 @@ trap 'exit 143' TERM
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
 if (( ${#FILES} > 1 )); then
-  if [[ $MODE != merge ]]; then
+  if [[ $MODE != merge* ]]; then
     typeset -A seen   # file name in lower case, as APFS ignores case -> the FILE with that name
     for f in "${FILES[@]}"; do
       [[ -z ${seen[${(L)f:t}]} ]] || die "${seen[${(L)f:t}]} and $f would both write ./${f:t}.vtt"
@@ -248,7 +306,7 @@ if (( ${#FILES} > 1 )); then
   for f in "${FILES[@]}"; do
     print -r -- "[$(( ++i ))/${#FILES}] $f"
     # In the background, so a signal runs the trap at once (see WhisperX below).
-    VTT_TRANSCRIBE_PY=$PY "$SCRIPT" "$f" "${OPTS[@]}" &
+    VTT_TRANSCRIBE_PY=$PY "$SCRIPT" -i "$f" "${OPTS[@]}" &
     JOB=$!
     rc=0
     wait $JOB || rc=$?
@@ -281,7 +339,7 @@ plan_clips() {
       cur = ""
     }
     $0 ~ timing { s = secs($1); e = secs($3); want = 1; next }
-    # The first label on a text line of the cue counts, as for --speakers-merge;
+    # The first label on a text line of the cue counts, as for --speakers merge;
     # a cue without one ends the turn.
     want && match($0, /^\[SPEAKER_[0-9]+\]: /) {
       want = 0
@@ -328,7 +386,7 @@ cut_clips() {
 }
 
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
-# copy --speakers-extract keeps, so a name can be corrected and merged again.
+# copy --speakers extract keeps, so a name can be corrected and merged again.
 merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb
@@ -391,13 +449,13 @@ merge_speakers() {
     (( ${#left} == 1 )) && verb=has || verb=have
     die "${(j:, :)${(@)left/#/speaker }} $verb no name yet; type it in $dir/speakers.txt and merge again"
   fi
-  if (( ! KEEP_SPEAKERS )); then
+  if [[ $MODE == merge ]]; then
     rm -rf "$dir"
     print -r -- "Removed $dir"
   fi
 }
 
-if [[ $MODE == merge ]]; then
+if [[ $MODE == merge* ]]; then
   merge_speakers
   exit 0
 fi
@@ -405,7 +463,7 @@ fi
 # mkdir claims the directory: of 2 runs of the same file only 1 gets past here. With
 # --force the earlier directory stays until the new VTT is written, and is claimed then.
 if [[ $MODE == extract ]] && (( ! FORCE )); then
-  mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
+  mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${FILE} may be busy with it"
   CLAIMED=1
 fi
 
@@ -587,14 +645,14 @@ print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
-    # The VTT before any names, which --speakers-merge starts from every time.
+    # The VTT before any names, which --speakers merge starts from every time.
     cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"
     CLAIMED=0
     print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
       "Then put the names in the VTT and delete the clips with:" \
-      "  ${SCRIPT:t} ${(q-)INPUT} --speakers-merge"
+      "  ${SCRIPT:t} -s merge -i ${(q-)FILE}"
   else
     rmdir "$DIR"
     CLAIMED=0
