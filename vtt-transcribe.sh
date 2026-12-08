@@ -117,6 +117,29 @@ if [[ $START != none ]]; then
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 fi
 
+# The tools and the token are checked once, also for a batch: the run of each file gets
+# WhisperX's Python from its parent in VTT_TRANSCRIBE_PY, an internal variable.
+if [[ $MODE != merge ]]; then
+  PY=${VTT_TRANSCRIBE_PY:-}
+  if [[ -z $PY ]]; then
+    WHISPERX=$(command -v whisperx) || die "whisperx not found (uv tool install --python 3.12 whisperx)"
+    # The launcher's first line names its Python; a /bin/sh trampoline does not.
+    PY=$(head -n 1 "$WHISPERX")
+    PY=${PY#\#!}
+    [[ -x $PY && ${PY:t} == python* ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
+    if [[ $MODE == extract ]]; then command -v ffmpeg >/dev/null || die "ffmpeg not found"; fi
+    if (( DIARIZE )); then
+      # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
+      [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"
+      "$PY" -P -c 'from huggingface_hub import auth_check; auth_check("pyannote/speaker-diarization-community-1")' \
+        >/dev/null 2>&1 ||
+        die "HF_TOKEN has no access to pyannote/speaker-diarization-community-1, or huggingface.co is out of reach;" \
+          "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+    fi
+    export VTT_TRANSCRIBE_PY=$PY
+  fi
+fi
+
 JOB=""       # the background run the script waits for: WhisperX, or one file of a batch
 MONITOR=""   # the progress line
 WORK=""
@@ -306,28 +329,17 @@ else
   [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it, or use --force to remove it"
 fi
 if [[ $MODE == extract ]]; then
-  command -v ffmpeg >/dev/null || die "ffmpeg not found"
   # mkdir claims the directory: of 2 runs of the same file only 1 gets past here.
   mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
   CLAIMED=1
 fi
 
-command -v whisperx >/dev/null || die "whisperx not found (uv tool install --python 3.12 whisperx)"
-
 DIARIZE_ARGS=()
-if (( DIARIZE )); then
-  # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
-  [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"
-  DIARIZE_ARGS=(--diarize)
-fi
+if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 
 # WhisperX's command line, run by its own Python with 2 changes to speaker separation:
 # it runs on the Mac GPU, about 30 times faster than on the CPU with the same result,
 # and it reports progress, which the command line does not ask it to.
-WHISPERX=$(command -v whisperx)
-PY=$(head -n 1 "$WHISPERX")
-PY=${PY#\#!}
-[[ -x $PY ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
 WHISPERX_PY='
 import sys, torch
 from whisperx.diarize import DiarizationPipeline
