@@ -1,0 +1,29 @@
+# Real recordings and everything made from them stay out of the repo: audio and video,
+# transcripts, speaker clips with speakers.txt, and WhisperX's JSON with its voiceprints.
+# The tests generate their own audio at run time. The [mM] classes match either case,
+# so meeting.MP3 is ignored also where git compares names case-sensitively.
+*.[mM][pP]3
+*.[mM]4[aA]
+*.[wW][aA][vV]
+*.[aA][iI][fF]
+*.[aA][iI][fF][fF]
+*.[fF][lL][aA][cC]
+*.[oO][gG][gG]
+*.[oO][pP][uU][sS]
+*.[aA][aA][cC]
+*.[wW][mM][aA]
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[mM]4[vV]
+*.[mM][kK][vV]
+*.[wW][eE][bB][mM]
+*.[aA][vV][iI]
+*.[vV][tT][tT]
+*.[sS][rR][tT]
+*.[tT][sS][vV]
+*.[jJ][sS][oO][nN]
+*.speakers/
+speakers.txt
+
+# Hand-written test fixtures, no real speech.
+!tests/fixtures/*.vtt
