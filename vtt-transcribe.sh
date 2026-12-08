@@ -43,7 +43,8 @@
 #   transcribe.sh meeting.m4a --language nl
 #   transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
 #   transcribe.sh talk.wav --model medium
-# The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved.
+# The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
+# and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # pyannote/speaker-diarization-community-1 conditions on huggingface.co).
 # If WhisperX fails, its full log is kept in a temporary directory whose path is printed.
@@ -78,6 +79,19 @@ set_mode() {
   MODE=$1
 }
 
+# WhisperX's argparse takes --name=value and any unique prefix of a name, and a short
+# option with its value attached (-ofoo), so the reserved options are refused in every form.
+check_reserved() {
+  local stem=${1%%=*} name
+  [[ $stem != -[of]* ]] || die "$stem is set by this script"
+  [[ $stem == --?* ]] || return 0
+  for name in --output_dir --output_format --print_progress; do
+    [[ $name != $stem* ]] || die "$stem is set by this script"
+  done
+  [[ --hf_token != $stem* ]] || die "$stem: export HF_TOKEN instead, which keeps the token out of ps"
+  [[ --diarize != $stem* ]] || die "$stem: diarization is on by default; use --no-diarize to skip it"
+}
+
 MODE=transcribe   # transcribe | extract | merge
 KEEP_SPEAKERS=0
 FORCE=0
@@ -95,8 +109,7 @@ while (( $# )); do
     --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
     --date) (( $# > 1 )) || die "--date needs a value"; START=$2; TRANSCRIBE_OPTS+=($1); shift ;;
     -v) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
-    -o|--output_dir|-f|--output_format|--print_progress) die "$1 is set by this script" ;;
-    *) EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1") ;;
+    *) check_reserved "$1"; EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1") ;;
   esac
   shift
 done
