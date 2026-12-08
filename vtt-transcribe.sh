@@ -1,0 +1,456 @@
+#!/bin/zsh
+# Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
+#
+# Usage: transcribe.sh [-h] FILE... [options] [whisperx args...]
+#        transcribe.sh FILE... --speakers-merge [--speakers-keep]
+#   FILE...        one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
+#                  *.mp3; each is done in turn, and a failure does not stop the rest
+#   --no-diarize   skip speaker separation (no Hugging Face token needed)
+#   --date WHEN    cue times are clock times from WHEN instead of from 00:00;
+#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time)
+#                  or none (relative times, the default).
+#                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
+#   -v            show WhisperX's own output instead of a progress line
+#   --speakers-extract
+#                  also write ./<FILE name>.vtt.speakers/ with up to 2 clips of each speaker
+#                  ("speaker 1, clip 1.mp3", ...) and speakers.txt; type each name after
+#                  its colon. Speaker N is the label SPEAKER_(N-1). Needs ffmpeg and
+#                  diarization; stops if that directory already exists.
+#   --speakers-merge
+#                  no transcription: replace the labels in the VTT with the names in
+#                  speakers.txt. FILE is the audio file or the .vtt itself. Run it again
+#                  after naming more speakers; exits 1 while a label has no name.
+#   --speakers-keep
+#                  with --speakers-merge: keep the .speakers directory, which is
+#                  otherwise deleted once every speaker has a name
+#   -h, --help     show this help (only as the first argument)
+#
+# Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
+# (--speakers-extract adds the .speakers directory).
+# To put names on the speakers, transcribe with clips, listen to them, fill in
+# ./meeting.mp3.vtt.speakers/speakers.txt and merge:
+#   transcribe.sh meeting.mp3 --speakers-extract --date auto
+#   transcribe.sh meeting.mp3 --speakers-merge
+# Or for a whole folder of recordings:
+#   transcribe.sh *.mp3 --speakers-extract --date auto
+#   transcribe.sh *.mp3 --speakers-merge
+# Defaults: model large-v3, CPU with int8, language auto-detected; speaker separation
+# runs on the Mac GPU when there is one.
+# Other options go to `whisperx` and win over the defaults, e.g.
+#   transcribe.sh meeting.m4a --language nl
+#   transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
+#   transcribe.sh talk.wav --model medium
+# The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved.
+# Speaker separation needs $HF_TOKEN (read token of an account that accepted the
+# pyannote/speaker-diarization-community-1 conditions on huggingface.co).
+# If WhisperX fails, its full log is kept in a temporary directory whose path is printed.
+
+setopt err_return pipe_fail
+
+SCRIPT=${0:A}   # inside a function $0 is the function name
+
+usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT"; }
+die() { print -ru2 -- "transcribe.sh: $*"; exit 1; }
+
+if (( $# == 0 )) || [[ $1 == (-h|--help) ]]; then
+  usage
+  exit 0
+fi
+
+# The leading arguments are the input files, wildcards already expanded by the shell.
+FILES=()
+while (( $# )) && [[ -f $1 || $1 != -* ]]; do
+  [[ -f $1 ]] || die "no such file: $1 (try --help)"
+  FILES+=("$1")
+  shift
+done
+(( ${#FILES} )) || die "no FILE given (try --help)"
+OPTS=("$@")
+INPUT=$FILES[1]
+FILE=${INPUT:a}   # absolute, so a name starting with '-' is not read as an option
+RESULT="${INPUT:t}.vtt"
+
+set_mode() {
+  [[ $MODE == transcribe || $MODE == $1 ]] || die "--speakers-$MODE and --speakers-$1 exclude each other"
+  MODE=$1
+}
+
+MODE=transcribe   # transcribe | extract | merge
+KEEP_SPEAKERS=0
+DIARIZE=1
+VERBOSE=0
+START=none
+EXTRA=()
+TRANSCRIBE_OPTS=()   # what --speakers-merge must not get
+while (( $# )); do
+  case $1 in
+    --speakers-extract) set_mode extract ;;
+    --speakers-merge) set_mode merge ;;
+    --speakers-keep) KEEP_SPEAKERS=1 ;;
+    --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
+    --date) (( $# > 1 )) || die "--date needs a value"; START=$2; TRANSCRIBE_OPTS+=($1); shift ;;
+    -v) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
+    -o|--output_dir|-f|--output_format|--print_progress) die "$1 is set by this script" ;;
+    *) EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1") ;;
+  esac
+  shift
+done
+
+(( ! KEEP_SPEAKERS )) || [[ $MODE == merge ]] || die "--speakers-keep needs --speakers-merge"
+[[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers-extract needs speaker separation, not --no-diarize"
+[[ $MODE == merge && -n $TRANSCRIBE_OPTS ]] && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
+
+START_DATE=""
+START_SECS=""
+if [[ $START != none ]]; then
+  # Birth time: recorders create the file when recording starts.
+  [[ $START == auto ]] && START=$(/usr/bin/stat -f %SB -t '%F %T' "$FILE")
+  [[ $START =~ '^(([0-9]{4}-[0-9]{2}-[0-9]{2}) )?([0-9]{2}):([0-9]{2}):([0-9]{2})$' ]] &&
+    (( match[3] < 24 && match[4] < 60 && match[5] < 60 )) ||
+    die "--date wants \"[YYYY-MM-DD] HH:MM:SS\", auto or none, not: $START"
+  START_DATE=$match[2]
+  START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
+fi
+
+# Options are checked once above; then each file gets its own run, so one failure
+# does not stop the rest.
+if (( ${#FILES} > 1 )); then
+  integer i=0 rc
+  FAILED=()
+  for f in "${FILES[@]}"; do
+    print -r -- "[$(( ++i ))/${#FILES}] $f"
+    rc=0
+    "$SCRIPT" "$f" "${OPTS[@]}" || rc=$?
+    (( rc != 130 )) || exit 130
+    (( rc == 0 )) || FAILED+=("$f")
+  done
+  (( ! ${#FAILED} )) || die "${#FAILED} of ${#FILES} files failed: ${(j:, :)FAILED}"
+  exit 0
+fi
+
+WORK=$(mktemp -d)
+LOG="$WORK/whisperx.log"
+KEEP_WORK=0
+MONITOR=""
+TMPVTT=""
+cleanup() {
+  if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; fi
+  if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
+  if (( ! KEEP_WORK )); then rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# One line per clip: speaker number, clip number, start seconds, duration seconds.
+# A turn is a run of cues with the same label; a speaker gets the 2 longest turns
+# (the earlier one on a tie; the second only if it lasts 1 s), numbered in time
+# order, each cut to 10 s at most.
+plan_clips() {
+  # C locale: printf must write 0.291, not 0,291, which ffmpeg rejects.
+  LC_ALL=C awk '
+    function secs(t,   n, p) {
+      n = split(t, p, /[:.]/)
+      return (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + p[n] / 1000
+    }
+    function flush() {
+      if (cur != "") { k++; sp[k] = cur; st[k] = ts; len[k] = te - ts }
+      cur = ""
+    }
+    /^[0-9:.]+ --> [0-9:.]+$/ { s = secs($1); e = secs($3); want = 1; next }
+    want && NF {
+      want = 0
+      if (match($0, /^\[SPEAKER_[0-9]+\]: /)) {
+        l = substr($0, 10, RLENGTH - 12) + 1
+        if (l == cur) te = e
+        else { flush(); cur = l; ts = s; te = e }
+      } else flush()
+    }
+    END {
+      flush()
+      for (i = 1; i <= k; i++) if (sp[i] > max) max = sp[i]
+      for (n = 1; n <= max; n++) {
+        c = 0; split("", pick)
+        for (r = 1; r <= 2; r++) {
+          best = 0
+          for (i = 1; i <= k; i++)
+            if (sp[i] == n && !(i in pick) && (best == 0 || len[i] > len[best])) best = i
+          if (best && (r == 1 || len[best] >= 1)) pick[best] = 1
+        }
+        for (i = 1; i <= k; i++)
+          if (i in pick) printf "%d %d %.3f %.3f\n", n, ++c, st[i], (len[i] < 10 ? len[i] : 10)
+      }
+    }' "$1"
+}
+
+# Cuts the clips into $WORK/speakers and sets NSPEAKERS and NCLIPS.
+integer NSPEAKERS=0 NCLIPS=0
+cut_clips() {
+  local plan stage="$WORK/speakers" spk k start dur last=""
+  plan=$(plan_clips "$1")
+  [[ -n $plan ]] || return 0
+  mkdir "$stage"
+  while read -r spk k start dur; do
+    # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
+    ffmpeg -nostdin -v error -ss $start -t $dur -i "$FILE" -vn -c:a libmp3lame -q:a 4 \
+      "$stage/speaker $spk, clip $k.mp3" || die "ffmpeg failed on speaker $spk, clip $k"
+    NCLIPS+=1
+    if [[ $spk != $last ]]; then
+      print -r -- "speaker $spk: " >> "$stage/speakers.txt"
+      NSPEAKERS+=1
+      last=$spk
+    fi
+  done <<< $plan
+}
+
+# Replaces the labels of the named speakers in the VTT with their names.
+merge_speakers() {
+  setopt local_options extended_glob
+  local vtt dir line name n merged left verb
+  local -A names
+  if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
+  dir="$vtt.speakers"
+  [[ -f $vtt ]] || die "no such file: $vtt"
+  [[ -f $dir/speakers.txt ]] || die "no such file: $dir/speakers.txt"
+
+  : > "$WORK/names"
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ '^[[:space:]]*$' ]] && continue
+    [[ $line =~ '^[[:space:]]*speaker[[:space:]]+([0-9]+):[[:space:]]*(.*)$' ]] ||
+      die "$dir/speakers.txt: want \"speaker N: name\", got: $line"
+    n=$(( 10#$match[1] ))
+    name=${match[2]%%[[:space:]]#}
+    (( n >= 1 )) || die "$dir/speakers.txt: speakers count from 1, got: $line"
+    (( ! ${+names[$n]} )) || die "$dir/speakers.txt: speaker $n appears twice"
+    names[$n]=$name
+    # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
+    [[ -z $name ]] || print -r -- "$n"$'\t'"$name" >> "$WORK/names"
+  done < "$dir/speakers.txt"
+
+  # Same directory as the VTT, so the final mv is a rename.
+  TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
+  chmod $(/usr/bin/stat -f %Lp "$vtt") "$TMPVTT"
+  awk -v map="$WORK/names" -v cnt="$WORK/count" '
+    BEGIN {
+      while ((getline line < map) > 0) {
+        t = index(line, "\t")
+        name[substr(line, 1, t - 1) + 0] = substr(line, t + 1)
+      }
+    }
+    {
+      if (match($0, /^\[SPEAKER_[0-9]+\]: /)) {
+        len = RLENGTH
+        n = substr($0, 10, len - 12) + 1
+        if (n in name) {
+          $0 = "[" name[n] "]: " substr($0, len + 1)
+          if (!(n in done)) { done[n]; merged++ }
+        }
+      }
+      print
+    }
+    END { print merged + 0 > cnt }' "$vtt" > "$TMPVTT" || die "could not rewrite $vtt"
+  merged=$(<"$WORK/count")
+  mv -f "$TMPVTT" "$vtt"
+  TMPVTT=""
+
+  left=($(awk '
+    /^\[SPEAKER_[0-9]+\]: / { n = substr($0, 10, index($0, "]") - 10) + 1; left[n]; if (n > max) max = n }
+    END { for (i = 1; i <= max; i++) if (i in left) print i }' "$vtt"))
+  if (( ${#left} )); then
+    (( ${#left} == 1 )) && verb=has || verb=have
+    die "${(j:, :)${(@)left/#/speaker }} $verb no name in $dir/speakers.txt"
+  fi
+  print "Merged $merged speakers into $vtt"
+  if (( ! KEEP_SPEAKERS )); then
+    rm -rf "$dir"
+    print "Removed $dir"
+  fi
+}
+
+if [[ $MODE == merge ]]; then
+  merge_speakers
+  exit 0
+fi
+
+DIR="./$RESULT.speakers"
+if [[ $MODE == extract ]]; then
+  # The directory may hold names the user typed, so it is never overwritten.
+  [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it or move it away"
+  command -v ffmpeg >/dev/null || die "ffmpeg not found"
+fi
+
+command -v whisperx >/dev/null || die "whisperx not found (uv tool install --python 3.12 whisperx)"
+
+DIARIZE_ARGS=()
+if (( DIARIZE )); then
+  # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
+  [[ -n ${HF_TOKEN:-} ]] || die "HF_TOKEN is not set; export it, or use --no-diarize"
+  DIARIZE_ARGS=(--diarize)
+fi
+
+# WhisperX's command line, run by its own Python with 2 changes to speaker separation:
+# it runs on the Mac GPU, about 30 times faster than on the CPU with the same result,
+# and it reports progress, which the command line does not ask it to.
+WHISPERX=$(command -v whisperx)
+PY=$(head -n 1 "$WHISPERX")
+PY=${PY#\#!}
+[[ -x $PY ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
+WHISPERX_PY='
+import sys, torch
+from whisperx.diarize import DiarizationPipeline
+from whisperx.__main__ import cli
+
+init, call = DiarizationPipeline.__init__, DiarizationPipeline.__call__
+
+def init_on_gpu(self, *args, **kwargs):
+    if torch.backends.mps.is_available():
+        kwargs["device"] = "mps"
+    init(self, *args, **kwargs)
+
+def call_with_progress(self, *args, **kwargs):
+    kwargs.setdefault("progress_callback", lambda pct: print(f"Diarize progress: {pct:.0f}%", flush=True))
+    return call(self, *args, **kwargs)
+
+DiarizationPipeline.__init__ = init_on_gpu
+DiarizationPipeline.__call__ = call_with_progress
+sys.argv[0] = "whisperx"
+cli()
+'
+
+# Defaults come first: with repeated options argparse keeps the last one, so EXTRA wins.
+# -P keeps the current directory off the module path.
+CMD=("$PY" -P -c "$WHISPERX_PY" "$FILE"
+  --model large-v3 --device cpu --compute_type int8
+  --output_dir "$WORK" --output_format vtt --print_progress True
+  "${DIARIZE_ARGS[@]}" "${EXTRA[@]}")
+
+# Python warnings (torchcodec/FFmpeg, std() degrees of freedom) are noise here; real errors still show.
+export PYTHONWARNINGS=ignore PYTHONUNBUFFERED=1
+
+# The steps WhisperX goes through: the key log_state reports, and the name shown.
+STEP_KEYS=(loading transcribing aligning)
+STEP_NAMES=("loading models" "transcribing" "aligning words")
+if (( DIARIZE )); then
+  STEP_KEYS+=(turns voices)
+  STEP_NAMES+=("identifying speakers: finding speech turns" "identifying speakers: comparing voices")
+fi
+
+# The current step in the log and its percentage, if it reported one yet:
+# "transcribing<TAB>42.5". Speaker separation has 2 phases of 50% each.
+log_state() {
+  LC_ALL=C awk '
+    /Performing transcription/ { s = "transcribing"; p = "" }
+    /Performing alignment/     { s = "aligning"; p = "" }
+    /Performing diarization/   { s = "turns"; p = "" }
+    /Progress: [0-9.]+%/       { p = substr($0, index($0, "Progress: ") + 10) + 0 }
+    /^Diarize progress: /      {
+      d = $3 + 0
+      s = d < 50 ? "turns" : "voices"
+      p = d < 50 ? d * 2 : (d - 50) * 2
+    }
+    END { print (s == "" ? "loading" : s) "\t" p }' "$LOG"
+}
+
+mmss() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
+
+# On a terminal: every step on its own line, done steps with their time, the
+# current one with its percentage, time left and time so far, the rest dimmed.
+draw_steps() {
+  local text
+  integer i left
+  (( drawn )) && print -nu2 $'\e['$n'A'
+  drawn=1
+  for (( i = 1; i <= n; i++ )); do
+    if (( i < cur )); then
+      text="✓ ${(r:44:)STEP_NAMES[i]} $(mmss $(( began[i+1] - began[i] )))"
+    elif (( i == cur )); then
+      text="▸ ${(r:44:)STEP_NAMES[i]}"
+      if [[ -n $pct ]]; then
+        text+=" ${pct%.*}%,"
+        # Assumes the step keeps the pace it had so far.
+        if (( pct >= 1 && pct < 100 )); then
+          left=$(( (SECONDS - began[i]) * (100 - pct) / pct ))
+          text+=" about $(mmss $left) left,"
+        fi
+      fi
+      text+=" $(mmss $(( SECONDS - began[i] ))) so far"
+    else
+      text=$'  \e[2m'"$STEP_NAMES[i]"$'\e[0m'
+    fi
+    print -ru2 -- $'\r\e[K'"$text"
+  done
+}
+
+# Runs until signalled: USR1 when WhisperX succeeded, TERM otherwise. Elsewhere than
+# on a terminal it prints one line per step as the step starts.
+show_progress() {
+  local key pct stop=""
+  local -a began=($SECONDS)   # began[i]: when step i started
+  integer n=${#STEP_KEYS} cur=1 next drawn=0
+  trap 'stop=done' USR1
+  trap 'stop=failed' TERM
+  [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[1] (0:00)"
+  while [[ -z $stop ]]; do
+    IFS=$'\t' read -r key pct <<< "$(log_state)"
+    next=${STEP_KEYS[(ie)$key]}
+    if (( next > cur )); then
+      # A step WhisperX skipped starts and ends now.
+      while (( cur < next )); do began[++cur]=$SECONDS; done
+      [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[cur] ($(mmss $(( SECONDS - began[1] ))))"
+    fi
+    if [[ -t 2 ]]; then draw_steps; fi
+    sleep 1
+  done
+  if [[ $stop == done && -t 2 ]]; then
+    began[n+1]=$SECONDS
+    cur=n+1
+    draw_steps
+  fi
+}
+
+if (( VERBOSE )); then
+  "${CMD[@]}" || die "whisperx failed"
+else
+  : > "$LOG"
+  show_progress &
+  MONITOR=$!
+  # WhisperX runs in the foreground so Ctrl-C reaches it.
+  "${CMD[@]}" > "$LOG" 2>&1 || {
+    kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
+    tail -n 30 "$LOG" >&2
+    KEEP_WORK=1
+    die "whisperx failed, full log: $LOG"
+  }
+  kill -USR1 $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
+fi
+
+VTTS=("$WORK"/*.vtt(N))
+(( ${#VTTS} == 1 )) || { KEEP_WORK=1; die "no VTT written, see $LOG"; }
+# Clips are cut at the relative times, so this comes before the --date rewrite.
+if [[ $MODE == extract ]]; then cut_clips "$VTTS[1]"; fi
+if [[ -n $START_SECS ]]; then
+  # WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
+  awk -v off=$START_SECS -v date=$START_DATE '
+    function clock(t,   n, p, s) {
+      n = split(t, p, /[:.]/)
+      s = (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + off
+      return sprintf("%02d:%02d:%02d.%s", int(s / 3600), int(s / 60) % 60, s % 60, p[n])
+    }
+    NR == 1 && date != "" { $0 = "WEBVTT - " date }
+    / --> / { $1 = clock($1); $3 = clock($3) }
+    { print }' "$VTTS[1]" > "$WORK/clock.vtt" || die "could not rewrite cue times"
+  VTTS=("$WORK/clock.vtt")
+fi
+mv -f "$VTTS[1]" "./$RESULT"
+print "Wrote: ./$RESULT"
+if [[ $MODE == extract ]]; then
+  if (( NSPEAKERS )); then
+    mv "$WORK/speakers" "$DIR"
+    print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
+      "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
+      "Then put the names in the VTT and delete the clips with:" \
+      "  transcribe.sh ${(q-)INPUT} --speakers-merge"
+  else
+    print -u2 "No speaker labels in ./$RESULT, so no clips were cut."
+  fi
+fi
