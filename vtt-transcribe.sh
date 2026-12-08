@@ -184,6 +184,7 @@ if [[ $MODE != merge ]]; then
         [[ $stem == --diarize_* && --diarize_model == $stem* ]] || continue
         if [[ $EXTRA[i] == *=* ]]; then MODEL=${EXTRA[i]#*=}; else MODEL=$EXTRA[++i]; fi
       done
+      [[ -n $MODEL ]] || die "--diarize_model needs a value"
       # A local copy of the model needs no access; a name goes into a Python string.
       if [[ ! -e $MODEL ]]; then
         lit=${${MODEL//\\/\\\\}//\'/\\\'}
@@ -204,7 +205,6 @@ VTT=""       # WhisperX's transcript in $WORK
 TMPVTT=""
 DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
-OLD=""       # with --force, the earlier $DIR waits in here until the new VTT is written
 cleanup() {
   setopt local_options no_err_return
   trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
@@ -213,10 +213,6 @@ cleanup() {
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
   if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
   if (( CLAIMED )); then rm -rf "$DIR"; fi
-  if [[ -n $OLD ]]; then
-    if [[ -e $OLD/${DIR:t} && ! -e $DIR ]]; then mv "$OLD/${DIR:t}" "$DIR"; fi
-    rmdir "$OLD" 2>/dev/null
-  fi
   if [[ -n $WORK ]]; then
     if (( ! KEEP_WORK )); then rm -rf "$WORK"
     elif [[ -n $VTT ]]; then warn "the transcript is in $VTT"
@@ -396,12 +392,9 @@ if [[ $MODE == merge ]]; then
   exit 0
 fi
 
-if [[ $MODE == extract ]]; then
-  if (( FORCE )) && [[ -e $DIR ]]; then
-    OLD=$(mktemp -d "./.$RESULT.speakers.XXXXXX") || die "cannot write in the current directory"
-    mv "$DIR" "$OLD/" || die "could not move $DIR aside"
-  fi
-  # mkdir claims the directory: of 2 runs of the same file only 1 gets past here.
+# mkdir claims the directory: of 2 runs of the same file only 1 gets past here. With
+# --force the earlier directory stays until the new VTT is written, unclaimed.
+if [[ $MODE == extract ]] && (( ! FORCE )); then
   mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
   CLAIMED=1
 fi
@@ -576,13 +569,14 @@ mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT"
 TMPVTT=""
 KEEP_WORK=0
 # The earlier names were for the transcript just replaced, so they go now, even if cutting the clips fails.
-if [[ -n $OLD ]]; then rm -rf "$OLD"; OLD=""; fi
+if (( FORCE )); then rm -rf "$DIR"; fi
 print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
     # The VTT before any names, which --speakers-merge starts from every time.
-    cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
+    # mkdir -p: with --force the directory is not claimed but just removed.
+    cp "./$RESULT" "$WORK/speakers/original.vtt" && mkdir -p "$DIR" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"
     CLAIMED=0
     print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
@@ -590,10 +584,7 @@ if [[ $MODE == extract ]]; then
       "Then put the names in the VTT and delete the clips with:" \
       "  ${SCRIPT:t} ${(q-)INPUT} --speakers-merge"
   else
-    rmdir "$DIR"
-    CLAIMED=0
+    if (( CLAIMED )); then rmdir "$DIR"; CLAIMED=0; fi
     warn "no speaker labels in ./$RESULT, so no clips were cut"
   fi
-elif (( FORCE )); then
-  rm -rf "$DIR"
 fi
