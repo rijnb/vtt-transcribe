@@ -20,6 +20,9 @@
 #                  with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   -v, --verbose  show WhisperX's own output instead of a progress line
+#   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
+#                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
+#                  otherwise the CPU; --gpu without a GPU is an error. They exclude each other.
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
 #                  but only once the new VTT is written; without it the script stops
 #                  before transcribing if either exists
@@ -53,8 +56,8 @@
 # Or for a whole folder of recordings:
 #   vtt-transcribe.sh -s extract -i *.mp3
 #   vtt-transcribe.sh -s merge -i *.mp3
-# Defaults: model large-v3, CPU with int8, language auto-detected; speaker separation
-# runs on the Mac GPU when there is one.
+# Defaults: model large-v3, language auto-detected, compute type float16 on a GPU and
+# int8 on the CPU.
 # Other options go to `whisperx` and win over the defaults, e.g.
 #   vtt-transcribe.sh -i meeting.m4a --language nl
 #   vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
@@ -63,7 +66,8 @@
 # follow -i. WhisperX options take the next argument as their value, except
 # --no_align, --return_char_alignments, --speaker_embeddings and --suppress_numerals.
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
-# and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
+# and so are --device (use --cpu or --gpu), --hf_token (use $HF_TOKEN) and --diarize (on by
+# default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
 # given, on huggingface.co). The script checks that access first; offline it warns and
@@ -117,6 +121,7 @@ check_reserved() {
   done
   [[ --hf_token != $stem* ]] || die "$stem: export HF_TOKEN instead, which keeps the token out of ps"
   [[ --diarize != $stem* ]] || die "$stem: diarization is on by default; use --no-diarize to skip it"
+  [[ --device != $stem* ]] || die "$stem: use --cpu or --gpu"
 }
 
 # WhisperX's options that take no value. Any other WhisperX option takes the next argument
@@ -135,6 +140,7 @@ FILES=()
 OPTS=()              # everything but the files: the run of each file of a batch gets these
 EXTRA=()             # the options for WhisperX
 TRANSCRIBE_OPTS=()   # what a merge must not get
+DEVICE=auto         # auto | cpu | gpu: auto uses the GPU when there is one
 FORCE=0
 DIARIZE=1
 VERBOSE=0
@@ -162,6 +168,10 @@ while (( $# )); do
     -v|--verbose) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
     --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
     --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
+    --cpu|--gpu)
+      [[ $DEVICE == auto || $DEVICE == ${1#--} ]] || die "--cpu and --gpu exclude each other"
+      DEVICE=${1#--}
+      TRANSCRIBE_OPTS+=($1) ;;
     -*)
       check_reserved "$1"
       EXTRA+=("$1"); TRANSCRIBE_OPTS+=("$1")
@@ -470,26 +480,32 @@ fi
 DIARIZE_ARGS=()
 if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 
-# WhisperX's command line, run by its own Python with 2 changes to speaker separation:
-# it runs on the Mac GPU, about 30 times faster than on the CPU with the same result,
-# and it reports progress, which the command line does not ask it to.
+# WhisperX's command line, run by its own Python with 2 changes: it picks the device and
+# says which (a GPU is about 3 times faster for the transcription and about 30 times for
+# speaker separation, with the same result), and it reports progress of the speaker
+# separation, which the command line does not ask for. The first argument is the choice,
+# auto, cpu or gpu. WhisperX passes --device on to the transcription, the alignment and the
+# speaker separation. The defaults go in front of the user's own options, which win.
 WHISPERX_PY='
 import sys, torch
 from whisperx.diarize import DiarizationPipeline
 from whisperx.__main__ import cli
 
-init, call = DiarizationPipeline.__init__, DiarizationPipeline.__call__
+choice = sys.argv.pop(1)
+gpu = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+if choice == "gpu" and gpu is None:
+    sys.exit("--gpu: this Python has no CUDA or Apple GPU (MPS)")
+device = gpu if choice != "cpu" and gpu else "cpu"
+label = "CPU" if device == "cpu" else f"GPU: {device}"
+print(f"Device: {label}", flush=True)
+sys.argv[2:2] = ["--device", device, "--compute_type", "int8" if device == "cpu" else "float16"]
 
-def init_on_gpu(self, *args, **kwargs):
-    if torch.backends.mps.is_available():
-        kwargs["device"] = "mps"
-    init(self, *args, **kwargs)
+call = DiarizationPipeline.__call__
 
 def call_with_progress(self, *args, **kwargs):
     kwargs.setdefault("progress_callback", lambda pct: print(f"Diarize progress: {pct:.0f}%", flush=True))
     return call(self, *args, **kwargs)
 
-DiarizationPipeline.__init__ = init_on_gpu
 DiarizationPipeline.__call__ = call_with_progress
 sys.argv[0] = "whisperx"
 cli()
@@ -497,13 +513,14 @@ cli()
 
 # Defaults come first: with repeated options argparse keeps the last one, so EXTRA wins.
 # -P keeps the current directory off the module path.
-CMD=("$PY" -P -c "$WHISPERX_PY" "$FILE"
-  --model large-v3 --device cpu --compute_type int8
+CMD=("$PY" -P -c "$WHISPERX_PY" $DEVICE "$FILE"
+  --model large-v3
   --output_dir "$WORK" --output_format vtt --print_progress True
   "${DIARIZE_ARGS[@]}" "${EXTRA[@]}")
 
 # Python warnings (torchcodec/FFmpeg, std() degrees of freedom) are noise here; real errors still show.
-export PYTHONWARNINGS=ignore PYTHONUNBUFFERED=1
+# An operation the Apple GPU lacks then runs on the CPU, instead of failing.
+export PYTHONWARNINGS=ignore PYTHONUNBUFFERED=1 PYTORCH_ENABLE_MPS_FALLBACK=1
 
 # The steps WhisperX goes through: the key log_state reports, and the name shown.
 STEP_KEYS=(loading transcribing aligning)
@@ -513,10 +530,12 @@ if (( DIARIZE )); then
   STEP_NAMES+=("identifying speakers: finding speech turns" "identifying speakers: comparing voices")
 fi
 
-# The current step in the log and its percentage, if it reported one yet:
-# "transcribing<TAB>42.5". Speaker separation has 2 phases of 50% each.
+# The current step in the log, its percentage if it reported one yet, and the device the
+# wrapper chose, if it did yet: "transcribing|42.5|GPU: mps". Speaker separation has 2
+# phases of 50% each.
 log_state() {
   LC_ALL=C awk '
+    /^Device: /                { v = substr($0, 9) }
     /Performing transcription/ { s = "transcribing"; p = "" }
     /Performing alignment/     { s = "aligning"; p = "" }
     /Performing diarization/   { s = "turns"; p = "" }
@@ -526,7 +545,7 @@ log_state() {
       s = d < 50 ? "turns" : "voices"
       p = d < 50 ? d * 2 : (d - 50) * 2
     }
-    END { print (s == "" ? "loading" : s) "\t" p }' "$LOG"
+    END { print (s == "" ? "loading" : s) "|" p "|" v }' "$LOG"
 }
 
 mmss() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
@@ -536,7 +555,7 @@ mmss() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
 # its percentage, time left and time so far, the rest dimmed. Elsewhere it prints one
 # line per step as the step starts.
 show_progress() {
-  local key pct text stop=""
+  local key pct dev text stop=""
   local -a began=($SECONDS)   # began[i]: when step i started
   integer n=${#STEP_KEYS} cur=1 next i left drawn=0
   trap 'stop=done' USR1
@@ -547,7 +566,11 @@ show_progress() {
       began[n+1]=$SECONDS   # the last step ends now
       cur=n+1
     else
-      IFS=$'\t' read -r key pct <<< "$(log_state)"
+      IFS='|' read -r key pct dev <<< "$(log_state)"
+      if [[ -n $dev && $STEP_NAMES[1] != *\(* ]]; then
+        STEP_NAMES[1]+=" ($dev)"
+        [[ -t 2 ]] || print -ru2 -- "device: $dev"
+      fi
       next=${STEP_KEYS[(ie)$key]}   # n + 1 for an unknown or empty key: no change
       if (( next > cur && next <= n )); then
         # A step WhisperX skipped starts and ends now.

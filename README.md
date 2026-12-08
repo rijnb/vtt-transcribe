@@ -57,13 +57,14 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
 | `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `relative` (or `none`) for times from 00:00. `auto` is the default. If the default `auto` cannot read a file's creation time, the script warns and uses `relative`. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
 | `-v`, `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. |
+| `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
 | `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, and `original.vtt`, a copy of the VTT. It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, or the `.vtt` itself. |
 | `-h`, `--help` | Show the help. |
 
 Everything else goes to WhisperX. An option you give to WhisperX takes the next argument as its value, except `--no_align`, `--return_char_alignments`, `--speaker_embeddings`, and `--suppress_numerals`, which take none. That is how the script tells a value from a stray file name.
 
-The defaults are model `large-v3`, CPU with `int8`, and automatic language detection. Speaker separation runs on the Mac GPU when there is one.
+The defaults are model `large-v3`, automatic language detection, and the GPU with `float16` when there is one, otherwise the CPU with `int8`. The progress output names the device it chose. On the Apple GPU, an operation that it lacks falls back to the CPU instead of failing. On one Apple Silicon Mac, `large-v3` took 22 seconds on the GPU and 72 seconds on the CPU for 30 seconds of speech.
 
 ### Transcribe
 
@@ -131,7 +132,7 @@ vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
 vtt-transcribe.sh --model medium -i talk.wav
 ```
 
-The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
+The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--device`, as `--cpu` and `--gpu` choose the device, `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
 
 ## Progress and failures
 
