@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/zsh -f
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
 #
 # Usage: transcribe.sh [-h] FILE... [options] [whisperx args...]
