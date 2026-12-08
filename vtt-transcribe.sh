@@ -4,7 +4,9 @@
 #
 # Usage: vtt-transcribe.sh [options] -i FILE... [whisperx args...]
 #        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
+#
 # The options and -i FILE... can come in any order.
+#
 #   -i, --input FILE...
 #                  one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
 #                  -i *.mp3: it takes every argument up to the next one that starts with
