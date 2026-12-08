@@ -1,8 +1,8 @@
 #!/bin/zsh -f
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
 #
-# Usage: transcribe.sh [-h] FILE... [options] [whisperx args...]
-#        transcribe.sh FILE... --speakers-merge [--speakers-keep]
+# Usage: vtt-transcribe.sh [-h] FILE... [options] [whisperx args...]
+#        vtt-transcribe.sh FILE... --speakers-merge [--speakers-keep]
 #   FILE...        one or more audio or video files (mp3, m4a, wav, mp4, ...), such as
 #                  *.mp3; each is done in turn, and a failure does not stop the rest
 #   --no-diarize   skip speaker separation (no Hugging Face token needed)
@@ -34,17 +34,17 @@
 # error, as they would write the same VTT.
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
-#   transcribe.sh meeting.mp3 --speakers-extract --date auto
-#   transcribe.sh meeting.mp3 --speakers-merge
+#   vtt-transcribe.sh meeting.mp3 --speakers-extract --date auto
+#   vtt-transcribe.sh meeting.mp3 --speakers-merge
 # Or for a whole folder of recordings:
-#   transcribe.sh *.mp3 --speakers-extract --date auto
-#   transcribe.sh *.mp3 --speakers-merge
+#   vtt-transcribe.sh *.mp3 --speakers-extract --date auto
+#   vtt-transcribe.sh *.mp3 --speakers-merge
 # Defaults: model large-v3, CPU with int8, language auto-detected; speaker separation
 # runs on the Mac GPU when there is one.
 # Other options go to `whisperx` and win over the defaults, e.g.
-#   transcribe.sh meeting.m4a --language nl
-#   transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
-#   transcribe.sh talk.wav --model medium
+#   vtt-transcribe.sh meeting.m4a --language nl
+#   vtt-transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
+#   vtt-transcribe.sh talk.wav --model medium
 # The output options (-o, --output_dir, -f, --output_format, --print_progress) are reserved,
 # and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
@@ -55,8 +55,13 @@ setopt err_return pipe_fail
 
 SCRIPT=${0:A}   # inside a function $0 is the function name
 
-usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT"; }
-die() { print -ru2 -- "transcribe.sh: $*"; exit 1; }
+# The help is the comment above, with the name the script has.
+usage() {
+  awk -v name="${SCRIPT:t}" '
+    NR > 1 && !/^#/ { exit }
+    NR > 1 { sub(/^# ?/, ""); gsub(/vtt-transcribe\.sh/, name); print }' "$SCRIPT"
+}
+die() { print -ru2 -- "${SCRIPT:t}: $*"; exit 1; }
 
 if (( $# == 0 )) || [[ $1 == (-h|--help) ]]; then
   usage
@@ -537,7 +542,7 @@ if [[ $MODE == extract ]]; then
     print -l "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
       "Then put the names in the VTT and delete the clips with:" \
-      "  transcribe.sh ${(q-)INPUT} --speakers-merge"
+      "  ${SCRIPT:t} ${(q-)INPUT} --speakers-merge"
   else
     rmdir "$DIR"
     CLAIMED=0
