@@ -30,7 +30,7 @@ WEBVTT - 2026-12-08
 
 - macOS and zsh.
 - WhisperX, installed with `uv tool install --python 3.12 whisperx`.
-- `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). With `--no-diarize` you need no token.
+- `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). The script checks that the token has access before it transcribes anything, so this needs a connection to huggingface.co. With `--no-diarize` you need no token.
 - `ffmpeg` on `PATH` for `--speakers-extract`.
 
 ## Install
@@ -56,10 +56,11 @@ Put the files first and the options after them. A FILE is any audio or video fil
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
 | `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `none` for relative times. `none` is the default. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
 | `-v` | Show the WhisperX output instead of the progress lines. |
-| `--speakers-extract` | Also write `./<FILE name>.vtt.speakers/` with clips of each speaker and a `speakers.txt` to fill in. Needs `ffmpeg` and speaker separation. Stops if that directory exists. |
-| `--speakers-merge` | Don't transcribe. Replace the labels in the VTT with the names in `speakers.txt`. FILE is the audio file or the `.vtt` itself. |
+| `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`. Without it the script stops before it transcribes if either exists. |
+| `--speakers-extract` | Also write `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, and `original.vtt`, a copy of the VTT. Needs `ffmpeg` and speaker separation. |
+| `--speakers-merge` | Don't transcribe. Write the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels. FILE is the audio file, which may be gone by now, or the `.vtt` itself. |
 | `--speakers-keep` | With `--speakers-merge`, keep the `.speakers` directory. |
-| `-h`, `--help` | Show the help. Works only as the first argument. |
+| `-h`, `--help` | Show the help. |
 
 The defaults are model `large-v3`, CPU with `int8`, and automatic language detection. Speaker separation runs on the Mac GPU when there is one.
 
@@ -77,7 +78,11 @@ A folder of files, with clock times from each file's creation time:
 vtt-transcribe.sh *.mp3 --date auto
 ```
 
-With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. Ctrl-C stops the whole run.
+With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`.
+
+The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops before it transcribes `meeting.mp3`. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. Give `--force` to overwrite the VTT and remove the directory.
+
+Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143.
 
 ### Name the speakers
 
@@ -87,7 +92,7 @@ With more than 1 file, the script does each file in turn and prints `[2/5] file.
    vtt-transcribe.sh meeting.mp3 --speakers-extract --date auto
    ```
 
-   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip is at most 10 seconds long. Speaker N is the label `SPEAKER_(N-1)` in the VTT.
+   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip is at most 10 seconds long. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
 
 2. Listen to the clips. Type each name after its colon in `speakers.txt`:
 
@@ -102,7 +107,9 @@ With more than 1 file, the script does each file in turn and prints `[2/5] file.
    vtt-transcribe.sh meeting.mp3 --speakers-merge
    ```
 
-The merge puts in every name it has. If a speaker still has no name, the merge exits 1 and keeps the `.speakers` directory. Fill in more names and run it again. When every speaker has a name, the merge deletes the `.speakers` directory, unless you give `--speakers-keep`.
+The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, such as `Wrote: ./meeting.mp3.vtt with 1 of 2 speakers named`. If a speaker still has no name, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name, the merge deletes the `.speakers` directory, unless you give `--speakers-keep`. A merge after that prints that the VTT is already merged and exits 0.
+
+Each merge overwrites the VTT, so edit it by hand only once naming is done. The merge needs only the VTT and the `.speakers` directory, so you can move or delete the audio file before it.
 
 The same steps work for a folder:
 
@@ -111,7 +118,7 @@ vtt-transcribe.sh *.mp3 --speakers-extract --date auto
 vtt-transcribe.sh *.mp3 --speakers-merge
 ```
 
-`--speakers-merge` takes no transcription options, so `--date`, `-v`, `--no-diarize`, and WhisperX options are errors there.
+`--speakers-merge` takes no transcription options, so `--date` (other than `--date none`), `-v`, `--no-diarize`, `--force`, and WhisperX options are errors there.
 
 ### Pass options to WhisperX
 
@@ -123,13 +130,15 @@ vtt-transcribe.sh call.mp3 --min_speakers 2 --max_speakers 2
 vtt-transcribe.sh talk.wav --model medium
 ```
 
-The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors.
+The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
 
 ## Progress and failures
 
 On a terminal, the script shows each step on its own line and redraws the lines every second. A done step shows its time. The current step shows its percentage, an estimate of the time left, and the time so far. The steps are loading models, transcribing, aligning words, and, with speaker separation, 2 steps that identify the speakers. When standard error is not a terminal, the script prints 1 line as each step starts.
 
 If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `-v` the WhisperX output goes straight to the terminal and no log is kept.
+
+Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, it keeps the temporary directory and the error message gives the path of the transcript in it.
 
 ## License
 

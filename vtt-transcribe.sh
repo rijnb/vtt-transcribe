@@ -32,8 +32,8 @@
 #   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
-# (--speakers-extract adds the .speakers directory). 2 FILEs of the same name are an
-# error, as they would write the same VTT.
+# (--speakers-extract adds the .speakers directory). When transcribing, 2 FILEs of the
+# same name are an error, as they would write the same VTT.
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
 #   vtt-transcribe.sh meeting.mp3 --speakers-extract --date auto
@@ -51,7 +51,8 @@
 # and so are --hf_token (use $HF_TOKEN) and --diarize (on by default), also abbreviated.
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # pyannote/speaker-diarization-community-1 conditions on huggingface.co).
-# If WhisperX fails, its full log is kept in a temporary directory whose path is printed.
+# If WhisperX fails, its full log is kept in a temporary directory whose path is printed
+# (not with -v, where WhisperX writes to the terminal).
 
 setopt err_return pipe_fail
 
