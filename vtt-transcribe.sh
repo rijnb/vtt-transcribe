@@ -393,7 +393,7 @@ if [[ $MODE == merge ]]; then
 fi
 
 # mkdir claims the directory: of 2 runs of the same file only 1 gets past here. With
-# --force the earlier directory stays until the new VTT is written, unclaimed.
+# --force the earlier directory stays until the new VTT is written, and is claimed then.
 if [[ $MODE == extract ]] && (( ! FORCE )); then
   mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${INPUT} may be busy with it"
   CLAIMED=1
@@ -569,14 +569,16 @@ mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT"
 TMPVTT=""
 KEEP_WORK=0
 # The earlier names were for the transcript just replaced, so they go now, even if cutting the clips fails.
-if (( FORCE )); then rm -rf "$DIR"; fi
+if (( FORCE )); then
+  rm -rf "$DIR" || warn "could not remove $DIR"
+  if [[ $MODE == extract ]]; then mkdir "$DIR" || die "could not make $DIR"; CLAIMED=1; fi
+fi
 print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
     # The VTT before any names, which --speakers-merge starts from every time.
-    # mkdir -p: with --force the directory is not claimed but just removed.
-    cp "./$RESULT" "$WORK/speakers/original.vtt" && mkdir -p "$DIR" && mv "$WORK/speakers/"* "$DIR/" ||
+    cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"
     CLAIMED=0
     print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
@@ -584,7 +586,8 @@ if [[ $MODE == extract ]]; then
       "Then put the names in the VTT and delete the clips with:" \
       "  ${SCRIPT:t} ${(q-)INPUT} --speakers-merge"
   else
-    if (( CLAIMED )); then rmdir "$DIR"; CLAIMED=0; fi
+    rmdir "$DIR"
+    CLAIMED=0
     warn "no speaker labels in ./$RESULT, so no clips were cut"
   fi
 fi
