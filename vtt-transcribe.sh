@@ -189,6 +189,7 @@ JOB=""       # the background run the script waits for: WhisperX, or one file of
 MONITOR=""   # the progress line
 WORK=""
 KEEP_WORK=0
+VTT=""       # WhisperX's transcript in $WORK
 TMPVTT=""
 DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
@@ -200,7 +201,11 @@ cleanup() {
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
   if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
   if (( CLAIMED )); then rm -rf "$DIR"; fi
-  if [[ -n $WORK ]] && (( ! KEEP_WORK )); then rm -rf "$WORK"; fi
+  if [[ -n $WORK ]]; then
+    if (( ! KEEP_WORK )); then rm -rf "$WORK"
+    elif [[ -n $VTT ]]; then warn "the transcript is in $VTT"
+    fi
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -527,22 +532,21 @@ if (( rc )); then
   KEEP_WORK=1
   die "whisperx failed, full log: $LOG"
 fi
+# The transcript is done, so until ./$RESULT is written any failure keeps $WORK.
+KEEP_WORK=1
 if (( ! VERBOSE )); then
   kill -USR1 $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
 fi
 
 VTTS=("$WORK"/*.vtt(N))
 if (( ${#VTTS} != 1 )); then
-  (( ! VERBOSE )) || die "no VTT written"
-  KEEP_WORK=1
+  (( ! VERBOSE )) || { KEEP_WORK=0; die "no VTT written"; }   # -v writes no log to keep
   die "no VTT written, see $LOG"
 fi
 VTT=$VTTS[1]   # relative cue times, which the clips are cut at
 
-# The transcript is done, so until ./$RESULT is written any failure keeps $WORK.
 # A temporary file in the current directory makes the final mv a rename.
-KEEP_WORK=1
-TMPVTT=$(mktemp "./.$RESULT.XXXXXX") || die "cannot write in the current directory; the transcript is in $VTT"
+TMPVTT=$(mktemp "./.$RESULT.XXXXXX") || die "cannot write in the current directory"
 chmod $(/usr/bin/stat -f %Lp "$VTT") "$TMPVTT"
 # WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
 # Without --date this copies the VTT as it is.
@@ -554,8 +558,8 @@ awk -v off="$START_SECS" -v date="$START_DATE" -v timing="$TIMING" '
   }
   NR == 1 && date != "" { $0 = "WEBVTT - " date }
   off != "" && $0 ~ timing { $1 = clock($1); $3 = clock($3) }
-  { print }' "$VTT" > "$TMPVTT" || die "could not write ./$RESULT; the transcript is in $VTT"
-mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT; the transcript is in $VTT"
+  { print }' "$VTT" > "$TMPVTT" || die "could not write ./$RESULT"
+mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT"
 TMPVTT=""
 KEEP_WORK=0
 print -r -- "Wrote: ./$RESULT"

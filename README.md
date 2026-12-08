@@ -138,7 +138,7 @@ On a terminal, the script shows each step on its own line and redraws the lines 
 
 If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `-v` the WhisperX output goes straight to the terminal and no log is kept.
 
-Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, it keeps the temporary directory and the error message gives the path of the transcript in it.
+Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
 
 ## License
 
