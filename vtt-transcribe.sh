@@ -117,6 +117,27 @@ if [[ $START != none ]]; then
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 fi
 
+JOB=""       # the background run the script waits for: WhisperX, or one file of a batch
+MONITOR=""   # the progress line
+WORK=""
+KEEP_WORK=0
+TMPVTT=""
+DIR="./$RESULT.speakers"
+CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
+cleanup() {
+  setopt local_options no_err_return
+  trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
+  # Waiting makes sure neither writes anything after the script has exited.
+  if [[ -n $JOB ]]; then kill $JOB 2>/dev/null; wait $JOB 2>/dev/null; fi
+  if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
+  if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
+  if (( CLAIMED )); then rm -rf "$DIR"; fi
+  if [[ -n $WORK ]] && (( ! KEEP_WORK )); then rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
 if (( ${#FILES} > 1 )); then
@@ -131,9 +152,12 @@ if (( ${#FILES} > 1 )); then
   FAILED=()
   for f in "${FILES[@]}"; do
     print -r -- "[$(( ++i ))/${#FILES}] $f"
+    # In the background, so a signal runs the trap at once (see WhisperX below).
+    "$SCRIPT" "$f" "${OPTS[@]}" &
+    JOB=$!
     rc=0
-    "$SCRIPT" "$f" "${OPTS[@]}" || rc=$?
-    (( rc != 130 )) || exit 130
+    wait $JOB || rc=$?
+    JOB=""
     (( rc == 0 )) || FAILED+=("$f")
   done
   (( ! ${#FAILED} )) || die "${#FAILED} of ${#FILES} files failed: ${(j:, :)FAILED}"
@@ -142,19 +166,6 @@ fi
 
 WORK=$(mktemp -d)
 LOG="$WORK/whisperx.log"
-KEEP_WORK=0
-MONITOR=""
-TMPVTT=""
-DIR="./$RESULT.speakers"
-CLAIMED=0   # 1 while this run owns $DIR and has not filled it yet
-cleanup() {
-  if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; fi
-  if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
-  if (( CLAIMED )); then rm -rf "$DIR"; fi
-  if (( ! KEEP_WORK )); then rm -rf "$WORK"; fi
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM
 
 # One line per clip: speaker number, clip number, start seconds, duration seconds.
 # A turn is a run of cues with the same label; a speaker gets the 2 longest turns
@@ -421,7 +432,8 @@ show_progress() {
       [[ -t 2 ]] || print -ru2 -- "$STEP_NAMES[cur] ($(mmss $(( SECONDS - began[1] ))))"
     fi
     if [[ -t 2 ]]; then draw_steps; fi
-    sleep 1
+    # wait, unlike sleep, returns as soon as a signal comes in.
+    sleep 1 & wait $! || true
   done
   if [[ $stop == done && -t 2 ]]; then
     began[n+1]=$SECONDS
@@ -430,19 +442,29 @@ show_progress() {
   fi
 }
 
+# WhisperX runs in the background and the script waits for it: zsh runs a trap only
+# once the foreground command has ended, but at once during wait. On Ctrl-C or kill
+# the cleanup then stops WhisperX.
 if (( VERBOSE )); then
-  "${CMD[@]}" || die "whisperx failed"
+  "${CMD[@]}" &
 else
   : > "$LOG"
   show_progress &
   MONITOR=$!
-  # WhisperX runs in the foreground so Ctrl-C reaches it.
-  "${CMD[@]}" > "$LOG" 2>&1 || {
-    kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
-    tail -n 30 "$LOG" >&2
-    KEEP_WORK=1
-    die "whisperx failed, full log: $LOG"
-  }
+  "${CMD[@]}" > "$LOG" 2>&1 &
+fi
+JOB=$!
+integer rc=0
+wait $JOB || rc=$?
+JOB=""
+if (( rc )); then
+  (( ! VERBOSE )) || die "whisperx failed"
+  kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
+  tail -n 30 "$LOG" >&2
+  KEEP_WORK=1
+  die "whisperx failed, full log: $LOG"
+fi
+if (( ! VERBOSE )); then
   kill -USR1 $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
 fi
 
