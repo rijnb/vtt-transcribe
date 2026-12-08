@@ -137,7 +137,15 @@ done
 [[ $MODE == merge ]] && (( ${#TRANSCRIBE_OPTS} )) && die "--speakers-merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
 # A merge needs only the VTT, so its audio file may be gone.
 if [[ $MODE != merge ]]; then
-  for f in "${FILES[@]}"; do [[ -f $f ]] || die "no such file: $f (try --help)"; done
+  for f in "${FILES[@]}"; do
+    [[ -f $f ]] || die "no such file: $f (try --help)"
+    (( ! FORCE )) || continue
+    # Here, before the tools and the token are checked, so this needs no network. The VTT may
+    # hold names, and a .speakers directory would put its names on the new labels.
+    [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
+    [[ ! -e ./${f:t}.vtt.speakers ]] ||
+      die "./${f:t}.vtt.speakers exists; run --speakers-merge on it, or use --force to remove it"
+  done
 fi
 
 START_DATE=""
@@ -386,11 +394,6 @@ if [[ $MODE == merge ]]; then
   exit 0
 fi
 
-if (( ! FORCE )); then
-  [[ ! -e ./$RESULT ]] || die "./$RESULT exists; use --force to overwrite it"
-  # The directory may hold names the user typed, and its names would go on the new labels.
-  [[ ! -e $DIR ]] || die "$DIR exists; run --speakers-merge on it, or use --force to remove it"
-fi
 if [[ $MODE == extract ]]; then
   if (( FORCE )) && [[ -e $DIR ]]; then
     OLD=$(mktemp -d "./.$RESULT.speakers.XXXXXX") || die "cannot write in the current directory"
