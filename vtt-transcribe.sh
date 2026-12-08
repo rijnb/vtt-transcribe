@@ -213,13 +213,16 @@ fi
 WORK=$(mktemp -d)
 LOG="$WORK/whisperx.log"
 
+# A cue's timing line, "00:01.000 --> 00:04.500", maybe with cue settings after it.
+TIMING='^[0-9:.]+ --> [0-9:.]+( |$)'
+
 # One line per clip: speaker number, clip number, start seconds, duration seconds.
 # A turn is a run of cues with the same label; a speaker gets the 2 longest turns
 # (the earlier one on a tie; the second only if it lasts 1 s), numbered in time
 # order, each cut to 10 s at most.
 plan_clips() {
   # C locale: printf must write 0.291, not 0,291, which ffmpeg rejects.
-  LC_ALL=C awk '
+  LC_ALL=C awk -v timing="$TIMING" '
     function secs(t,   n, p) {
       n = split(t, p, /[:.]/)
       return (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + p[n] / 1000
@@ -228,7 +231,7 @@ plan_clips() {
       if (cur != "") { k++; sp[k] = cur; st[k] = ts; len[k] = te - ts }
       cur = ""
     }
-    /^[0-9:.]+ --> [0-9:.]+$/ { s = secs($1); e = secs($3); want = 1; next }
+    $0 ~ timing { s = secs($1); e = secs($3); want = 1; next }
     want && NF {
       want = 0
       if (match($0, /^\[SPEAKER_[0-9]+\]: /)) {
@@ -519,14 +522,14 @@ TMPVTT=$(mktemp "./.$RESULT.XXXXXX") || die "cannot write in the current directo
 chmod $(/usr/bin/stat -f %Lp "$VTT") "$TMPVTT"
 # WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
 # Without --date this copies the VTT as it is.
-awk -v off="$START_SECS" -v date="$START_DATE" '
+awk -v off="$START_SECS" -v date="$START_DATE" -v timing="$TIMING" '
   function clock(t,   n, p, s) {
     n = split(t, p, /[:.]/)
     s = (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + off
     return sprintf("%02d:%02d:%02d.%s", int(s / 3600), int(s / 60) % 60, s % 60, p[n])
   }
   NR == 1 && date != "" { $0 = "WEBVTT - " date }
-  off != "" && / --> / { $1 = clock($1); $3 = clock($3) }
+  off != "" && $0 ~ timing { $1 = clock($1); $3 = clock($3) }
   { print }' "$VTT" > "$TMPVTT" || die "could not write ./$RESULT; the transcript is in $VTT"
 mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT; the transcript is in $VTT"
 TMPVTT=""
