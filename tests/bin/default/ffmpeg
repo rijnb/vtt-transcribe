@@ -1,0 +1,5 @@
+#!/bin/zsh -f
+[[ $FAKE_FFMPEG == fail ]] && { print -u2 "ffmpeg: stub failure"; exit 1; }
+[[ -n $FAKE_FFLOG ]] && print -r -- "$*" >> $FAKE_FFLOG
+sleep ${FAKE_FFMPEG_SLEEP:-0}
+: > "${@[-1]}"

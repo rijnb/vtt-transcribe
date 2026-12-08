@@ -1,0 +1,5 @@
+#!/bin/zsh -f
+# WhisperX's own argparse with a fake transcription (fake_cli.py), run by the Python of the
+# installed WhisperX ($VTT_TEST_REAL_PY). The HF access check (3 arguments) passes.
+(( $# > 3 )) || exit 0
+exec $VTT_TEST_REAL_PY -P -c "$(<${0:A:h}/fake_cli.py)" "${@:5}"

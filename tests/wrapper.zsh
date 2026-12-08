@@ -1,0 +1,40 @@
+#!/bin/zsh -f
+# The device decision in the real WHISPERX_PY wrapper, run by WhisperX's own Python with a fake torch and a fake whisperx (tests/fakes) that report what they were asked.
+source ${0:A:h}/lib.zsh
+real_py_or_skip "the device wrapper" || exit 0
+PY=$REAL_PY
+CODE=$(awk "/^WHISPERX_PY='/ { f = 1; next } f && /^'\$/ { exit } f" $T)
+check "the wrapper code was found in the script" '[[ $CODE == *"import sys, torch"* ]]'
+fresh n4
+PYTHONPATH=$TESTS/fakes $PY -P -c 'import torch, whisperx.__main__' 2>/dev/null || print "FAIL setup: fakes do not import"
+export PYTHONPATH=$TESTS/fakes
+run() {
+  local choice=$1 cuda=$2 mps=$3; shift 3
+  FAKE_CUDA=$cuda FAKE_MPS=$mps $PY -P -c "$CODE" $choice a.mp3 "$@" >out 2>err; rc=$?
+  local line=$(grep '^ARGV ' out)
+  av=(${(ps:\x1f:)${line#ARGV }})
+}
+want() { [[ $av[3] == --device && $av[4] == $1 && $av[5] == --compute_type && $av[6] == $2 ]]; }
+run auto 0 0
+check "auto, no GPU: cpu, int8" '(( rc == 0 )) && want cpu int8 && grep -qx "Device: CPU" out'
+run auto 0 1
+check "auto, Apple GPU: mps, float16" '(( rc == 0 )) && want mps float16 && grep -qx "Device: GPU: mps" out'
+run auto 1 0
+check "auto, CUDA: cuda, float16" '(( rc == 0 )) && want cuda float16 && grep -qx "Device: GPU: cuda" out'
+run auto 1 1
+check "auto, CUDA and MPS: cuda first" '(( rc == 0 )) && want cuda float16'
+run cpu 1 1
+check "cpu, with a GPU: cpu, int8" '(( rc == 0 )) && want cpu int8 && grep -qx "Device: CPU" out'
+run gpu 0 1
+check "gpu, Apple GPU: mps" '(( rc == 0 )) && want mps float16'
+run gpu 1 0
+check "gpu, CUDA: cuda" '(( rc == 0 )) && want cuda float16'
+run gpu 0 0
+check "gpu, no GPU: exit 1 with a message, cli never runs" '(( rc == 1 )) && grep -q "no CUDA or Apple GPU" err && ! grep -q ARGV out'
+run cpu 0 0
+check "cpu, no GPU: fine" '(( rc == 0 )) && want cpu int8'
+run auto 0 1 --model large-v3 --compute_type float32 --language nl
+check "the defaults come right after the file, before the other options (the user's win)" '(( rc == 0 )) && [[ $av[2] == a.mp3 && $av[7] == --model && $av[-4] == --compute_type && $av[-3] == float32 ]] && [[ ${av[(i)--device]} -lt ${av[(i)--compute_type]} ]]'
+run auto 0 1
+check "argv[0] is whisperx and the choice is gone" '[[ $av[1] == whisperx && $av[2] == a.mp3 ]]'
+check "no GPU-only patch is left in the script" '! grep -q init_on_gpu $T && grep -q progress_callback $T'

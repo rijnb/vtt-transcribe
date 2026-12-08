@@ -37,7 +37,7 @@ If something is missing, the script prints everything that is missing, each with
 
 ## Install
 
-Copy the script to a directory on your `PATH` and make it executable:
+Only `vtt-transcribe.sh` is needed to use the script. The `tests/` directory is for developing the script and is not needed to run it. Copy the script to a directory on your `PATH` and make it executable:
 
 ```sh
 cp vtt-transcribe.sh ~/bin/
@@ -143,6 +143,23 @@ On a terminal, the script shows each step on its own line and redraws the lines 
 If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `-v` the WhisperX output goes straight to the terminal and no log is kept.
 
 Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
+
+## Tests
+
+The tests in `tests/` are for developing the script: you need only `vtt-transcribe.sh` to use it. They run the script against stub `whisperx` and `ffmpeg` programs in an isolated temporary directory, so they need no models, no token and no network:
+
+```sh
+zsh -f tests/run.zsh
+```
+
+It prints PASS and FAIL per test file and in total, and exits 1 if a check failed. Name test files to run only those, such as `zsh -f tests/run.zsh signals merge`, and use `-v` to see every check. Run it from any directory.
+
+Two runs are opt-in:
+
+- `zsh -f tests/run.zsh --pty` adds `signals-pty.zsh`, a real Ctrl-C on a pseudo-terminal. It takes about 40 seconds.
+- `zsh -f tests/e2e.zsh` runs the real WhisperX and ffmpeg on a 2-voice clip that it makes with `say`. It needs `HF_TOKEN`, downloads models the first time, takes about a minute afterwards, and prints the device and time of each run.
+
+A few tests run WhisperX's own argparse and need it installed; without it they report SKIP.
 
 ## License
 

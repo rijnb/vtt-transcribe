@@ -1,0 +1,9 @@
+#!/bin/zsh -f
+# The HF check stub: logs the access check's code to $FAKE_HFCODE_LOG; the token has access to
+# speaker-diarization-3.1 only. Anything else is the default stub.
+if (( $# == 3 )); then
+  [[ -n $FAKE_HFCODE_LOG ]] && print -r -- "$3" >> $FAKE_HFCODE_LOG
+  [[ $3 == *speaker-diarization-3.1* ]] && exit 0
+  exit 2
+fi
+exec ${0:A:h}/../default/python "$@"

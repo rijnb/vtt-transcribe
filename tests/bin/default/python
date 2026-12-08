@@ -1,0 +1,49 @@
+#!/bin/zsh -f
+# Stands in for WhisperX's Python.
+#   python -P -c CODE                  the HF access check: exits $FAKE_HF_RC (default 0)
+#   python -P -c CODE FILE [args...]   WhisperX: writes $FAKE_VTT (or a 2-speaker VTT) to --output_dir
+# FAKE_MODE: fail (after transcribing), novtt, slow (sleeps FAKE_SLEEP s), sigint (dies by INT).
+# FAKE_DEVLOG: the device mode and PYTORCH_ENABLE_MPS_FALLBACK it was run with. FAKE_NOGPU=1: no GPU.
+# FAKE_STEP: seconds per progress step. FAKE_PIDFILE: own pid. FAKE_ARGV: argv, one per line.
+shift 3
+if (( ! $# )); then
+  [[ -n $FAKE_HFLOG ]] && print check >> $FAKE_HFLOG
+  (( ${FAKE_HF_RC:-0} == 0 )) || { print -u2 "GatedRepoError: fake"; exit $FAKE_HF_RC; }
+  exit 0
+fi
+[[ -n $FAKE_PIDFILE ]] && print $$ > $FAKE_PIDFILE
+[[ -n $FAKE_ARGV ]] && print -rl -- "${@:2}" > $FAKE_ARGV
+dev=$1; shift   # the device mode: auto, cpu or gpu
+[[ -n $FAKE_DEVLOG ]] && print -r -- "$dev $PYTORCH_ENABLE_MPS_FALLBACK" >> $FAKE_DEVLOG
+label="GPU: mps"   # what the real wrapper decides; FAKE_NOGPU=1: this machine has no GPU
+if [[ $dev == cpu ]]; then label=CPU
+elif [[ $FAKE_NOGPU == 1 ]]; then
+  [[ $dev == gpu ]] && { print -u2 -- "--gpu: this Python has no CUDA or Apple GPU (MPS)"; exit 1; }
+  label=CPU
+fi
+in=$1; shift; out=.
+while (( $# )); do [[ $1 == --output_dir ]] && out=$2; shift; done
+st=${FAKE_STEP:-0}
+print "Device: $label"
+print "Performing transcription"
+for p in 10 50 90; do print "Progress: $p.00%..."; sleep $st; done
+case $FAKE_MODE in
+  fail) print -u2 "Traceback: boom"; exit 1;;
+  novtt) exit 0;;
+  slow) sleep ${FAKE_SLEEP:-3};;
+  sigint) kill -INT $$; sleep 10;;
+esac
+print "Performing alignment"; sleep $st
+print "Performing diarization"
+for p in 20 60 100; do print "Diarize progress: $p%"; sleep $st; done
+b=${in:t}; b=${b%.*}
+if [[ -n $FAKE_VTT ]]; then cat $FAKE_VTT > $out/$b.vtt; else cat > $out/$b.vtt <<V
+WEBVTT
+
+00:00.000 --> 00:02.500
+[SPEAKER_00]: hello from $in
+
+00:02.500 --> 00:05.000
+[SPEAKER_01]: hi there
+V
+fi
