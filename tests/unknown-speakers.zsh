@@ -165,3 +165,50 @@ check "same as a speaker not named yet: not named yet either, rc 1, folder kept"
 print -rl -- 'speaker 1: Ann' 'speaker 2: =1' 'speaker 3: Bob' > $S
 run
 check "then naming the target finishes the merge" '(( rc == 0 )) && [[ ! -e $D ]]'
+
+# A name that is only ? and spaces has an empty base: unknown, not an uncertain name.
+for u in '? ?' '?? ?' '? ? ?'; do
+  setup u
+  print -rl -- 'speaker 1: Ann' "speaker 2: $u" 'speaker 3: Bob' > $S
+  run
+  check "empty base '$u': unknown, label kept, 2 of 3 named, 1 unknown" \
+    '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "2 of 3 speakers named, 1 unknown$" out'
+done
+
+# A malformed =: an error that names speakers.txt, before the VTT is rewritten.
+for m in '=3?' '=' '=1x' '=+1' '=-1' '= ' '=3 4' '=?'; do
+  setup m
+  print -rl -- "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob' > $S
+  run
+  check "malformed '$m': rc 1, says it is not =N, VTT untouched, folder kept" \
+    '(( rc == 1 )) && grep -q "speakers.txt: \".*\" is not =N; for the same person as speaker [N0-9]*, type =" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
+done
+setup m2
+print -rl -- 'speaker 1: =3?' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+run
+check "=3? gives the exact message" \
+  'grep -qF "speakers.txt: \"=3?\" is not =N; for the same person as speaker 3, type =3" err'
+
+# A huge number: a clear error, no zsh warning.
+setup big
+print -rl -- 'speaker 1: =99999999999999999999' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+run
+check "huge =N: rc 1, names speakers.txt, no zsh warning, VTT untouched" \
+  '(( rc == 1 )) && grep -q "speakers.txt: \"=99999999999999999999\" has a speaker number that is too large" err && ! grep -qi truncated err && cmp -s a.mp3.vtt $D/original.vtt'
+setup big2
+print -rl -- 'speaker 99999999999999999999: Ann' 'speaker 2: Bob' > $S
+run
+check "huge speaker N: rc 1, names speakers.txt, no zsh warning, VTT untouched" \
+  '(( rc == 1 )) && grep -q "speakers.txt: speaker number too large (at most 9 digits): speaker 99999999999999999999: Ann" err && ! grep -qi truncated err && cmp -s a.mp3.vtt $D/original.vtt'
+setup big3
+print -rl -- 'speaker 1: =000000000000001' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+run
+check "many leading zeros are fine: =000000000000001 is speaker 1 itself" \
+  '(( rc == 1 )) && grep -q "speaker 1 is the same as itself" err'
+
+# 2 speakers where the 2nd refers to itself, and the 1st points at it: "itself", not a circle.
+setup self
+print -rl -- 'speaker 1: =2' 'speaker 2: =2' 'speaker 3: Bob' > $S
+run
+check "1 -> 2 and 2 -> 2: rc 1, speaker 2 is the same as itself" \
+  '(( rc == 1 )) && grep -q "speakers.txt: speaker 2 is the same as itself" err && ! grep -q circle err'

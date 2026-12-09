@@ -50,21 +50,21 @@
 #                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
 #                                       line counts as named
 #                              =3       the same person as speaker 3, so the same name,
-#                                       unknown or not-named-yet; "= 3" works too; a
-#                                       speaker not in the file, itself or a circle is an
-#                                       error
+#                                       unknown, uncertain or not-named-yet; "= 3" works too; a
+#                                       speaker not in the file, itself, a circle or a
+#                                       malformed =N such as =3? is an error
 #                              (empty)  not named yet: merge exits 1 and keeps the folder
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
 #                            file, which may be gone by now, or the .vtt itself. Run it
 #                            again after naming more speakers or correcting a name; exits
-#                            1 while a speaker has an empty name. A merge overwrites the
-#                            VTT, so edit it by hand only once naming is done. Once every
-#                            speaker has a name or an unknown name, the .speakers
-#                            directory is deleted; a merge after that exits 0 and says
-#                            there is nothing to merge, or that the VTT is already merged
-#                            when no label is left.
+#                            1 while a speaker has an empty name or has no line in
+#                            speakers.txt. A merge overwrites the VTT, so edit it by hand
+#                            only once naming is done. Once every speaker has a name or an
+#                            unknown name, the .speakers directory is deleted; a merge
+#                            after that exits 0 and says there is nothing to merge, or that
+#                            the VTT is already merged when no label is left.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -492,9 +492,25 @@ classify_name() {
   if [[ ${1:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown
   elif [[ $1 == *'?' ]]; then
     base=${1%%[[:space:]?]#}
-    if [[ ${base:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown; else REPLY=uncertain; fi
+    if [[ -z $base || ${base:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown; else REPLY=uncertain; fi
   else REPLY=named
   fi
+}
+
+# Dies on a name that starts with = but is not a clean =N: no letters after the =, or a
+# digit first ("=3?", "=", "=1x", "=+1"), or an N of more than 9 digits. "=Ann" is a name.
+check_ref() {
+  setopt local_options extended_glob
+  local digits
+  [[ $1 == '='* ]] || return 0
+  if [[ $1 =~ '^=[[:space:]]*([0-9]+)$' ]]; then
+    (( ${#match[1]##0#} <= 9 )) || die "$dir/speakers.txt: \"$1\" has a speaker number that is too large (at most 9 digits)"
+    return 0
+  fi
+  [[ $1 =~ '^=[^[:alpha:]]*$' || $1 =~ '^=[[:space:]]*[0-9]' ]] || return 0
+  digits=N
+  [[ $1 =~ '([0-9]{1,9})' ]] && digits=${match[1]}
+  die "$dir/speakers.txt: \"$1\" is not =N; for the same person as speaker $digits, type =$digits"
 }
 
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
@@ -531,8 +547,10 @@ merge_speakers() {
     [[ $line =~ '^[[:space:]]*($|#)' ]] && continue   # blank or comment; a # after the colon is part of a name
     [[ $line =~ '^[[:space:]]*speaker[[:space:]]+([0-9]+):[[:space:]]*(.*)$' ]] ||
       die "$dir/speakers.txt: want \"speaker N: name\", got: $line"
+    (( ${#match[1]##0#} <= 9 )) || die "$dir/speakers.txt: speaker number too large (at most 9 digits): $line"
     n=$(( 10#$match[1] ))
     name=${match[2]%%[[:space:]]#}
+    check_ref "$name"
     (( n >= 1 )) || die "$dir/speakers.txt: speakers count from 1, got: $line"
     (( ! ${+names[$n]} )) || die "$dir/speakers.txt: speaker $n appears twice"
     names[$n]=$name
@@ -546,7 +564,7 @@ merge_speakers() {
       t=$(( 10#$match[1] ))
       (( ${+names[$t]} )) || die "$dir/speakers.txt: speaker ${chain[-1]} is the same as speaker $t, which is not in the file"
       if (( ${chain[(Ie)$t]} )); then
-        (( ${#chain} == 1 )) && die "$dir/speakers.txt: speaker $t is the same as itself"
+        (( t == chain[-1] )) && die "$dir/speakers.txt: speaker $t is the same as itself"
         die "$dir/speakers.txt: speakers refer to each other in a circle: ${(j: = :)${(@)chain/#/speaker }} = speaker $t"
       fi
       chain+=($t)
