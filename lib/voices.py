@@ -28,9 +28,9 @@
 # some label has one: {"SPEAKER_01": [["Ann", 0.62], ["Bob", 0.58]]}, the better one first.
 #
 # The rules are in docs/voice-library-plan.md, "Matching"; decide() below holds them. A missing
-# library is an empty one. A library that cannot be read, or has the wrong shape, gives 1
-# warning on stderr naming the file and no guesses, exit 0. A voiceprint in it that is invalid
-# is skipped, with 1 warning for all of them. match never writes to the library.
+# library is an empty one. A library that cannot be read, has the wrong shape or is a broken
+# symlink gives 1 warning on stderr naming the file and no guesses, exit 0. A voiceprint in it
+# that is invalid is skipped, with 1 warning for all of them. match never writes to the library.
 # It exits 1, and writes nothing, when VOICEPRINTS cannot be used. Warnings and errors go to
 # stderr, 1 per line. OUT is written with mode 600, as above.
 #
@@ -54,6 +54,7 @@
 # what it learned on stdout, "Learned: 2 voices (Ann, Bob)" and, for a guess the user replaced,
 # "Corrected: speaker 3 was guessed Ann, named Bob". The library is written atomically, mode 600
 # in a directory of mode 700, under an exclusive lock on LIBRARY.lock, and only when it changes.
+# A LIBRARY that is a symlink is written where it points, with the lock next to that file.
 # It exits 1, prints "nothing learned: <why>" on stderr and leaves the library as it was when
 # VOICEPRINTS or the library cannot be used. A person or voiceprint in the library that it
 # cannot read is kept as it is.
@@ -225,12 +226,19 @@ def decide(speakers, people, recording):
     return guesses, ties
 
 
+def broken_symlink(path):
+    """True for a symlink whose target does not exist: writing there would make a new library."""
+    return os.path.lexists(path) and not os.path.exists(path)
+
+
 def load_library(path):
     """The library file's data, or the reason it cannot be used. A missing file is an empty library."""
     try:
         with open(path) as f:
             data = json.load(f)
     except FileNotFoundError:
+        if broken_symlink(path):
+            return None, "broken symlink"
         return {"version": VERSION, "people": []}, None
     except (OSError, ValueError) as e:
         return None, str(e)
@@ -464,6 +472,8 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
     except OSError as e:
         return None, f"cannot read {states_path}: {e}"
     guesses = read_guesses(guesses_path, warn)
+    if broken_symlink(library_path):
+        return None, f"cannot use the voice library {library_path}: broken symlink"
     today = datetime.date.today().isoformat()
     empty = {"version": VERSION, "people": []}
     if not os.path.lexists(library_path) and not learn(empty, recording, speakers, states, guesses, today)[1]:
@@ -472,7 +482,10 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
         os.chmod(directory, 0o700)   # it holds voiceprints, which are biometric data
-        lock = os.open(library_path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        # A symlinked library is written where it points, so the link stays a link and the
+        # lock is the same for every link to it.
+        real = os.path.realpath(library_path)
+        lock = os.open(real + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as e:
         return None, f"cannot use the directory of the voice library, {directory}: {e}"
     try:
@@ -480,13 +493,13 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
         except OSError as e:   # a file system without locks
-            return None, f"cannot lock {library_path}.lock: {e}"
-        data, reason = load_library(library_path)
+            return None, f"cannot lock {real}.lock: {e}"
+        data, reason = load_library(real)
         if reason:
             return None, f"cannot use the voice library {library_path}: {reason}"
         new, learned, corrections = learn(data, recording, speakers, states, guesses, today)
         if new != data:
-            reason = write_json(library_path, new)
+            reason = write_json(real, new)
             if reason:
                 return None, reason
     finally:

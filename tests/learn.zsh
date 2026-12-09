@@ -237,6 +237,26 @@ fakeroot/vtt-transcribe.sh -s merge-keep-files -i a.mp3 </dev/null >out 2>err; r
 check "a file system without locks: 1 warning that nothing was learned, the library unchanged" \
   '(( rc == 0 )) && [[ $(grep -c . err) == 1 && $(sum) == $before ]] && grep -q "^vtt-transcribe.sh: voices: nothing learned: cannot lock $LIBF.lock: " err'
 
+# A library that is a symlink: read and written where it points, the link kept.
+fresh y1; print -r -- x > a.mp3; rm -rf $XDG_CONFIG_HOME; mkdir -p ${LIBF:h} elsewhere
+"$PYX" $W/mklib.py elsewhere/voices.json 0.84; ln -s $PWD/elsewhere/voices.json $LIBF
+go -s extract -i a.mp3 -d relative
+check "a symlinked library: extract reads it through the link" 'grep -qxF "speaker 1: Ann (guess 0.84)" $S'
+merge 'Ann (guess 0.84)' Bob
+check "a symlinked library: the file it points to learns, the link stays a link, the lock is next to that file" \
+  '(( rc == 0 )) && [[ -L $LIBF && $("$PYX" $W/q.py elsewhere/voices.json $(rec) who) == "Ann:*,SPEAKER_00 Bob:*,SPEAKER_01" ]] &&
+   [[ $(ls -A elsewhere) == $(print -l voices.json voices.json.lock) && $(ls -A ${LIBF:h}) == voices.json ]] &&
+   [[ $(/usr/bin/stat -f %Lp elsewhere/voices.json) == 600 ]]'
+fresh y2; print -r -- x > a.mp3; rm -rf $XDG_CONFIG_HOME; mkdir -p ${LIBF:h}; ln -s $PWD/gone/voices.json $LIBF
+go -s extract -i a.mp3 -d relative
+check "a broken symlink as the library: extract warns once and fills in no name" \
+  '(( rc == 0 )) && [[ $(grep -c "voices:" err) == 1 ]] && grep -qE "^speaker 1: ?$" $S &&
+   grep -qxF "vtt-transcribe.sh: voices: cannot use the voice library $LIBF, so there are no guesses: broken symlink" err'
+merge Ann Bob
+check "a broken symlink as the library: the merge succeeds, 1 warning, nothing written, the link left as it was" \
+  '(( rc == 0 )) && [[ $(grep -c . err) == 1 ]] && grep -qxF "vtt-transcribe.sh: voices: nothing learned: cannot use the voice library $LIBF: broken symlink" err &&
+   [[ -L $LIBF && ! -e $LIBF && ! -e gone && $(ls -A ${LIBF:h}) == voices.json ]] && ! grep -q Learned out'
+
 # Learning needs WhisperX's Python; a merge does not.
 fresh p1; start 0.84
 before=$(sum)

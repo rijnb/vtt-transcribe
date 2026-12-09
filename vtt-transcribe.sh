@@ -127,6 +127,8 @@
 #                            delete voices.json. Learning needs WhisperX: without it, or with
 #                            a library it cannot read, the merge works and warns that nothing
 #                            was learned. An XDG_CONFIG_HOME counts only as an absolute path.
+#                            A symlinked voices.json is used where it points; a broken link
+#                            is a library that cannot be used.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -673,7 +675,8 @@ typeset -A GUESSED
 match_voices() {
   setopt local_options extended_glob
   local stage="$WORK/speakers" msgs line
-  [[ -f $stage/voiceprints.json && -e $LIBRARY ]] || return 0
+  # -L too: a broken symlink is not a missing library but one that cannot be used, a warning.
+  [[ -f $stage/voiceprints.json ]] && [[ -e $LIBRARY || -L $LIBRARY ]] || return 0
   # voices.py says 1 problem per line, which become warnings.
   if ! msgs=$("$PY" -P "$LIB/voices.py" match "$stage/voiceprints.json" "$LIBRARY" "$stage/guesses.json" 2>&1); then
     for line in ${(f)msgs}; do warn "voices: $line"; done
