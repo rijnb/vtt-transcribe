@@ -116,7 +116,8 @@
 # Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
 # whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
 # is missing, the script lists all that are, with how to install each, and exits 1 before
-# it does anything. A merge needs none of them.
+# it does anything. A merge needs none of them. The script also needs the lib/ directory next
+# to it, from the repository (clone it and link the script into a directory on your PATH).
 #
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
@@ -130,6 +131,7 @@
 setopt err_return pipe_fail
 
 SCRIPT=${0:A}   # inside a function $0 is the function name
+LIB=${SCRIPT:h}/lib   # the Python files; ${0:A} resolves a symlink, so a link on PATH finds them
 
 # The help is the comment above, with the name the script has.
 usage() {
@@ -364,6 +366,10 @@ if [[ $MODE != merge* ]]; then
   fi
   command -v ffmpeg >/dev/null ||
     missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${nl}brew install ffmpeg")
+  [[ -f $LIB/whisperx_run.py ]] ||
+    missing+=("$LIB/whisperx_run.py not found. The script needs the lib/ directory of its repository next to it. \
+Install it by cloning the repository and linking the script, not by copying it:${nl}git clone https://github.com/rijnb/vtt-transcribe.git\
+${nl}ln -s \"\$PWD/vtt-transcribe/vtt-transcribe.sh\" ~/bin/vtt-transcribe.sh")
   alt=--no-diarize   # the way out without a token, but extract refuses it
   [[ $MODE != extract ]] || alt=""
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
@@ -725,67 +731,10 @@ fi
 DIARIZE_ARGS=()
 if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 
-# WhisperX's command line, run by its own Python with 3 changes: it picks the device and
-# says which (a GPU is about 3 times faster for the transcription and about 30 times for
-# speaker separation, with the same result), it reports progress of the speaker
-# separation, which the command line does not ask for, and it ends when the script is gone
-# (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first 2
-# arguments are the choice, auto, cpu or gpu, and the script's pid. WhisperX passes --device
-# on to the transcription, the alignment and the speaker separation. The defaults go in front
-# of the user's own options, which win. The wrapper exits 43 for --gpu without a GPU, and the
-# script says so.
-WHISPERX_PY='
-import os, sys, threading, time
-
-choice = sys.argv.pop(1)
-script = int(sys.argv.pop(1))
-
-# kill -9 of the script runs no cleanup: end when the script is gone. This comes before the
-# imports, which take seconds, in which a kill -9 would leave WhisperX running for good.
-def script_gone():
-    try:
-        os.kill(script, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        pass
-    return False
-
-def exit_with_script():
-    while not script_gone():
-        time.sleep(1)
-    os._exit(1)
-
-if script_gone():
-    os._exit(1)
-threading.Thread(target=exit_with_script, daemon=True).start()
-
-import torch
-from whisperx.diarize import DiarizationPipeline
-from whisperx.__main__ import cli
-
-gpu = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
-if choice == "gpu" and gpu is None:
-    sys.exit(43)   # the script says why
-device = gpu if choice != "cpu" and gpu else "cpu"
-label = "CPU" if device == "cpu" else f"GPU: {device}"
-print(f"Device: {label}", flush=True)
-sys.argv[2:2] = ["--device", device, "--compute_type", "int8" if device == "cpu" else "float16"]
-
-call = DiarizationPipeline.__call__
-
-def call_with_progress(self, *args, **kwargs):
-    kwargs.setdefault("progress_callback", lambda pct: print(f"Diarize progress: {pct:.0f}%", flush=True))
-    return call(self, *args, **kwargs)
-
-DiarizationPipeline.__call__ = call_with_progress
-sys.argv[0] = "whisperx"
-cli()
-'
-
-# Defaults come first: with repeated options argparse keeps the last one, so EXTRA wins.
-# -P keeps the current directory off the module path.
-CMD=("$PY" -P -c "$WHISPERX_PY" $DEVICE $$ "$FILE"
+# lib/whisperx_run.py runs WhisperX's command line (see its header). Defaults come first: with
+# repeated options argparse keeps the last one, so EXTRA wins. -P keeps the current directory off
+# the module path.
+CMD=("$PY" -P "$LIB/whisperx_run.py" $DEVICE $$ "$FILE"
   --model large-v3
   --output_dir "$WORK" --output_format vtt --print_progress True
   "${DIARIZE_ARGS[@]}" "${EXTRA[@]}")

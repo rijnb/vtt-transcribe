@@ -37,12 +37,14 @@ If something is missing, the script prints everything that is missing, each with
 
 ## Install
 
-Only `vtt-transcribe.sh` is needed to use the script. The `tests/` directory is for developing the script and is not needed to run it. Copy the script to a directory on your `PATH` and make it executable:
+Clone the repository and link `vtt-transcribe.sh` into a directory on your `PATH`:
 
 ```sh
-cp vtt-transcribe.sh ~/bin/
-chmod +x ~/bin/vtt-transcribe.sh
+git clone https://github.com/rijnb/vtt-transcribe.git
+ln -s "$PWD/vtt-transcribe/vtt-transcribe.sh" ~/bin/vtt-transcribe.sh
 ```
+
+Link the script, do not copy it. The script finds the `lib/` directory next to its real file, through the link, and `lib/` holds its Python code. A copy of the script alone stops with a message that says so. The `tests/` directory is for developing the script and is not needed to run it.
 
 ## Usage
 
@@ -166,7 +168,7 @@ Once WhisperX has written the transcript, a later failure does not lose it. The 
 
 ## Tests
 
-The tests in `tests/` are for developing the script: you need only `vtt-transcribe.sh` to use it. They run the script against stub `whisperx` and `ffmpeg` programs in an isolated temporary directory, so they need no models, no token and no network:
+The tests in `tests/` are for developing the script: you do not need them to use it. They run the script against stub `whisperx` and `ffmpeg` programs in an isolated temporary directory, so they need no models, no token and no network:
 
 ```sh
 zsh -f tests/run.zsh

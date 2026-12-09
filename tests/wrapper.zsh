@@ -1,17 +1,17 @@
 #!/bin/zsh -f
-# The device decision in the real WHISPERX_PY wrapper, run by WhisperX's own Python with a fake torch and a fake whisperx (tests/fakes) that report what they were asked.
+# The device decision in the real wrapper, lib/whisperx_run.py, run by WhisperX's own Python with a fake torch and a fake whisperx (tests/fakes) that report what they were asked.
 source ${0:A:h}/lib.zsh
 zmodload zsh/datetime
 real_py_or_skip "the device wrapper" || exit 0
 PY=$REAL_PY
-CODE=$(awk "/^WHISPERX_PY='/ { f = 1; next } f && /^'\$/ { exit } f" $T)
-check "the wrapper code was found in the script" '[[ $CODE == *"whisperx.__main__ import cli"* ]]'
+RUN=$ROOT/lib/whisperx_run.py
+check "the wrapper is lib/whisperx_run.py" 'grep -q "whisperx.__main__ import cli" $RUN'
 fresh n4
 PYTHONPATH=$TESTS/fakes $PY -P -c 'import torch, whisperx.__main__' 2>/dev/null || print "FAIL setup: fakes do not import"
 export PYTHONPATH=$TESTS/fakes
 run() {
   local choice=$1 cuda=$2 mps=$3; shift 3
-  FAKE_CUDA=$cuda FAKE_MPS=$mps $PY -P -c "$CODE" $choice $$ a.mp3 "$@" >out 2>err; rc=$?
+  FAKE_CUDA=$cuda FAKE_MPS=$mps $PY -P $RUN $choice $$ a.mp3 "$@" >out 2>err; rc=$?
   local line=$(grep '^ARGV ' out)
   av=(${(ps:\x1f:)${line#ARGV }})
 }
@@ -46,7 +46,7 @@ check "a progress callback of WhisperX's own wins" '(( rc == 0 )) && grep -qx "U
 # kill -9 of the script runs no cleanup, so the wrapper must end by itself within a second or
 # so of the script going. The "script" here is a zsh that starts the wrapper and waits.
 fresh n4k
-FAKE_WAIT=20 FAKE_CUDA=0 FAKE_MPS=0 PY=$PY CODE=$CODE zsh -fc '$PY -P -c "$CODE" auto $$ a.mp3 >/dev/null 2>&1 & print $! > wx.pid; wait' &
+FAKE_WAIT=20 FAKE_CUDA=0 FAKE_MPS=0 PY=$PY RUN=$RUN zsh -fc '$PY -P $RUN auto $$ a.mp3 >/dev/null 2>&1 & print $! > wx.pid; wait' &
 P=$!
 sleep 1.5; wx=$(<wx.pid)
 check "the wrapper runs on while its parent lives" 'kill -0 $wx 2>/dev/null'
@@ -57,7 +57,7 @@ kill -KILL $wx 2>/dev/null
 # The same during the imports of torch and whisperx, which take seconds: the wrapper watches
 # the script from its first line on. The fake torch takes FAKE_IMPORT_SLEEP s to import.
 fresh n4i
-FAKE_IMPORT_SLEEP=6 FAKE_CUDA=0 FAKE_MPS=0 PY=$PY CODE=$CODE zsh -fc '$PY -P -c "$CODE" auto $$ a.mp3 >/dev/null 2>&1 & print $! > wx.pid; wait' &
+FAKE_IMPORT_SLEEP=6 FAKE_CUDA=0 FAKE_MPS=0 PY=$PY RUN=$RUN zsh -fc '$PY -P $RUN auto $$ a.mp3 >/dev/null 2>&1 & print $! > wx.pid; wait' &
 P=$!
 sleep 1.5; wx=$(<wx.pid)
 check "the wrapper runs on while torch imports and the script lives" 'kill -0 $wx 2>/dev/null'
@@ -68,6 +68,6 @@ kill -KILL $wx 2>/dev/null
 fresh n4g
 zsh -fc 'print $$' > gone.pid; gone=$(<gone.pid)
 t0=$EPOCHREALTIME
-FAKE_IMPORT_SLEEP=6 FAKE_CUDA=0 FAKE_MPS=0 $PY -P -c "$CODE" auto $gone a.mp3 >out 2>&1; rc=$?
+FAKE_IMPORT_SLEEP=6 FAKE_CUDA=0 FAKE_MPS=0 $PY -P $RUN auto $gone a.mp3 >out 2>&1; rc=$?
 took=$(( EPOCHREALTIME - t0 ))
 check "the script is gone already: the wrapper ends at once without running WhisperX" '(( rc == 1 && took < 2 )) && ! grep -q ARGV out'

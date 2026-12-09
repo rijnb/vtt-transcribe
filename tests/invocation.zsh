@@ -5,7 +5,7 @@ fresh g6; : > a.mp3
 env -u ZDOTDIR HOME=$TESTS/fixtures/fakehome $T -i a.mp3 --no-diarize </dev/null >out 2>&1; rc=$?
 sed 's/^/  | /' out
 check "~/.zshenv not read, PATH kept (rc=$rc)" '(( rc == 0 )) && ! grep -q "ZSHENV RAN" out'
-fresh g8; : > a.mp3; cp $T ./vtt; chmod +x ./vtt
+fresh g8; : > a.mp3; cp $T ./vtt; cp -R $ROOT/lib ./lib; chmod +x ./vtt
 check "help shows the script name" '$T -h | grep -q "^Usage: vtt-transcribe.sh "'
 ./vtt -h | head -5 | sed 's/^/  | /'
 check "help shows the real name" './vtt -h | grep -q "^Usage: vtt FILE" || ./vtt -h | grep -q "^Usage: vtt \["'

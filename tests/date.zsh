@@ -39,6 +39,7 @@ check "-d without a value: error" '(( rc == 1 )) && grep -q "needs a value" err'
 fresh n2n; : > a.mp3
 mkdir sbin; print -r -- '#!/bin/zsh -f\nprint 0 0' > sbin/stat; chmod +x sbin/stat
 sed "s#/usr/bin/stat -f '%B %m'#$PWD/sbin/stat -f '%B %m'#" $T > nostat.sh; chmod +x nostat.sh
+ln -s $ROOT/lib lib   # the copy finds lib/ next to itself
 grep -q "$PWD/sbin/stat" nostat.sh || print "FAIL setup: stat not swapped"
 rm -f nostat.sh.vtt; T2=./nostat.sh
 rm -f a.mp3.vtt; $T2 --no-diarize -i a.mp3 </dev/null >out 2>err; rc=$?
