@@ -19,3 +19,24 @@ rm b.mp3
 $T -i a.mp3 b.mp3 -s merge >o4 2>e4; rc=$?; sed 's/^/  4 out| /' o4 e4
 check "(e)+(c) folder rerun, a merged, b's audio gone: rc=0, b named" '(( rc == 0 )) && grep -q "^\[Cy\]" b.mp3.vtt'
 $T -h | grep -qi 'by hand'; check "(d) help says to edit the VTT by hand only after naming" '(( ! $? ))'
+# The VTT deleted and the .speakers directory left: the hint to merge first works, as the merge
+# writes the VTT again from original.vtt.
+fresh g7gone; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+print -l 'speaker 1: Ann' 'speaker 2: Bob' > $S
+rm a.mp3.vtt; chmod 640 a.mp3.vtt.speakers/original.vtt
+$T -i a.mp3 -s extract -d relative </dev/null >o5 2>e5
+cmd=$(sed -n 's/.*merge them first with: [^ ]* \(-s merge -i [^,]*\),.*/\1/p' e5)
+$T ${(z)cmd} >o6 2>e6; rc=$?; sed 's/^/  6 out| /' o6 e6
+check "VTT gone, .speakers left: the hinted merge ($cmd) writes the VTT with the names" \
+  '[[ -n $cmd ]] && (( rc == 0 )) && grep -q "^\[Ann\]" a.mp3.vtt && grep -q "^\[Bob\]" a.mp3.vtt && [[ ! -e a.mp3.vtt.speakers && $(/usr/bin/stat -f %Lp a.mp3.vtt) == 640 ]]'
+fresh g7gone2; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+print -l 'speaker 1: Ann' 'speaker 2: Bob' > $S; rm a.mp3.vtt
+$T -s merge-keep-files -i a.mp3.vtt >o7 2>e7; rc=$?
+check "VTT gone, merge -i the .vtt itself: written" '(( rc == 0 )) && grep -q "^\[Ann\]" a.mp3.vtt'
+# Merge given the .speakers directory itself, as tab completion gives it.
+fresh g7dir; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+for d in a.mp3.vtt.speakers a.mp3.vtt.speakers/ ./a.mp3.vtt.speakers//; do
+  print -l "speaker 1: Ann $d" 'speaker 2: Bob' > $S
+  $T -s merge-keep-files -i $d >o8 2>e8; rc=$?; sed 's/^/  8 err| /' e8
+  check "merge -i $d: merges into a.mp3.vtt" '(( rc == 0 )) && grep -qF "[Ann $d]" a.mp3.vtt && grep -q "Wrote: .*a.mp3.vtt with 2 of 2" o8'
+done

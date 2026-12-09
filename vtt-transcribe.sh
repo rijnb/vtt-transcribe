@@ -63,7 +63,8 @@
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
-#                            file, which may be gone by now, or the .vtt itself. It first
+#                            file, which may be gone by now, the .vtt itself, or its
+#                            .speakers directory. The VTT may be gone too. It first
 #                            prints the names it reads as unknown, if any. Run it
 #                            again after naming more speakers or correcting a name; exits
 #                            1 while a speaker has an empty name or has no line in
@@ -570,12 +571,14 @@ merge_speakers() {
   integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
   local -a left chain counts read_unknown
   local -A names unk
-  if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
+  # FILE can be the .speakers directory too, with a / after it from tab completion.
+  vtt=${${FILE%%/##}%.speakers}
+  if [[ $vtt != *.vtt ]]; then vtt=./${vtt:t}.vtt; fi
   dir="$vtt.speakers"
-  [[ -f $vtt ]] || die "no such file: $vtt"
   # A full merge deletes the directory; labels of unknown speakers stay in the VTT. Labels
   # without a directory can also mean the VTT was never extracted, so say only what is known.
   if [[ ! -e $dir ]]; then
+    [[ -f $vtt ]] || die "no such file: $vtt"
     nlabels=$(awk '/^\[SPEAKER_[0-9]+\]: / { if (!($1 in seen)) k++; seen[$1] } END { print k + 0 }' "$vtt")
     if (( nlabels )); then
       (( nlabels == 1 )) && verb="speaker has" || verb="speakers have"
@@ -586,8 +589,10 @@ merge_speakers() {
     return 0
   fi
   [[ -f $dir/speakers.txt ]] || die "no such file: $dir/speakers.txt"
+  # original.vtt is enough: the VTT may be gone.
   src=$vtt
   if [[ -f $dir/original.vtt ]]; then src=$dir/original.vtt; fi
+  [[ -f $src ]] || die "no such file: $vtt"
 
   : > "$WORK/names"
   while IFS= read -r line || [[ -n $line ]]; do
@@ -637,7 +642,7 @@ merge_speakers() {
   (( ${#read_unknown} )) && print -r -- "read as unknown: ${(j:, :)read_unknown}"
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
-  chmod $(/usr/bin/stat -f %Lp "$vtt") "$TMPVTT"
+  chmod $(/usr/bin/stat -f %Lp "$vtt" 2>/dev/null || /usr/bin/stat -f %Lp "$src") "$TMPVTT"
   awk -v map="$WORK/names" '
     BEGIN {
       while ((getline line < map) > 0) {
