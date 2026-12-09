@@ -103,8 +103,9 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    ```
    # Listen to the clips "speaker N, clip M.mp3" in this folder and type each
    # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
-   # For a speaker you can't name for good, type ? (the label stays in the VTT). These
-   # count the same: unknown, a number, ., .., ..., -, speaker and person.
+   # For a speaker you can never name, type ? (the label stays in the VTT). Words like
+   # unknown, speaker, guest, a number, . or - count the same. If you are unsure of a
+   # name, type it with a ?, such as Ann?. For the same person as speaker N, type =N.
    # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
    # Lines that start with # are comments and are ignored.
    speaker 1: Anna
@@ -113,7 +114,12 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
    The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name.
 
-   For a speaker you can't name, type `?`. The `[SPEAKER_01]` label then stays in the VTT, and the line counts as done. These count the same: `unknown`, a number such as `1`, `.`, `..`, `...`, `-`, `speaker` and `person`, in any case. The whole name must match, so `Unknown Soldier` and `Ann 2` are real names. An empty name is different: it means the speaker has no name yet.
+      Some names mean something special:
+
+   - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `na`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `x`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand` and `gast`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names.
+   - `Ann?` is a name you are unsure of. The VTT gets `[Ann?]` as typed, and the line counts as named. A word from the list above with a `?` after it, such as `unknown?`, is unknown.
+   - `=3` is the same person as speaker 3, such as when 1 person was split into 2 speakers. `= 3` works too. Speaker 3 may itself be `=5`. The speaker gets what speaker 3 gets: a name, an uncertain name, unknown, or not named yet. A reference to a speaker that is not in the file, to the speaker itself, or in a circle is an error.
+   - An empty name means the speaker is not named yet.
 
 3. Merge the names into the VTT:
 
@@ -121,7 +127,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    vtt-transcribe.sh -i meeting.mp3 -s merge
    ```
 
-The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 3 speakers named, 1 unknown`. If a speaker still has an empty name, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that prints that the VTT is already merged, with how many speakers have no name, and exits 0.
+The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 4 speakers named, 1 uncertain, 1 unknown`. An uncertain name counts as named. If a speaker still has an empty name, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that prints that the VTT is already merged, with how many speakers have no name, and exits 0.
 
 Each merge overwrites the VTT, so edit it by hand only once naming is done. The merge needs only the VTT and the `.speakers` directory, so you can move or delete the audio file before it.
 

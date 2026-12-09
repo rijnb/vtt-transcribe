@@ -18,7 +18,9 @@ setup() {
 run() { $T -i a.mp3 -s ${1:-merge} >out 2>err; rc=$?; }
 
 # Each unknown name, with case and space variants, finishes the merge with the label kept.
-for u in '?' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... - speaker Speaker person PERSON; do
+for u in '?' '??' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... .... - -- speaker Speaker person PERSON \
+  guest 'Unknown 2' 'speaker 3' 'Person 4' 'GUEST 1' 'n/a' NA none nobody anonymous anon unk x X tbd someone \
+  onbekend 'spreker 2' persoon niemand gast SPEAKER_01 speaker_17 'unknown?' 'Guest 2 ?'; do
   setup u
   print -rl -- 'speaker 1: Ann' "speaker 2:$u" 'speaker 3: Bob' > $S
   run
@@ -27,7 +29,7 @@ for u in '?' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... - speaker S
 done
 
 # A name that only contains a marker word, or a digit, is a real name.
-for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown'; do
+for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' '=Ann'; do
   setup r
   print -rl -- "speaker 1: $r" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
@@ -88,9 +90,72 @@ check "merge-keep-files with an unknown: rc 0, folder kept, label kept" \
 run merge-keep-files
 check "merge-keep-files again: same result, rc 0" '(( rc == 0 )) && grep -q "2 of 3 speakers named, 1 unknown" out'
 
-# The header advises ?.
+# The header advises ?, Name? and =N.
 setup h
-check "extract header: advises ? and lists the same words, with no placeholder or blank advice" \
-  'grep -q "^# .*type ?" $S && grep -q "^# .*unknown, a number, ., .., ..., -, speaker and person" $S && ! grep -qi "placeholder\|blank" $S'
-check "extract header: still 6 comment lines, then 1 line per speaker" \
-  '[[ $(head -n 6 $S | grep -c "^# ") == 6 && $(sed -n 7p $S) == "speaker 1: " ]]'
+check "extract header: advises ?, a name with ?, and =N, with no placeholder or blank advice" \
+  'grep -q "^# .*type ? (the label stays in the VTT)" $S && grep -q "^# .*unknown, speaker, guest, a number" $S && grep -q "^# .*such as Ann?" $S && grep -q "^# .*type =N" $S && ! grep -qi "placeholder\|blank" $S'
+check "extract header: 7 comment lines, then 1 line per speaker" \
+  '[[ $(head -n 7 $S | grep -c "^# ") == 7 && $(sed -n 8p $S) == "speaker 1: " ]]'
+
+# An uncertain name, "Name?", is a name as typed: done, but counted as uncertain.
+for q in 'Ann?' 'Ann ?' 'Ann??' 'Ann Lee?'; do
+  setup q
+  print -rl -- "speaker 1: $q" 'speaker 2: Cy' 'speaker 3: Bob' > $S
+  run
+  check "uncertain name '$q': rc 0, as typed in the VTT, 3 of 3 named, 1 uncertain" \
+    '(( rc == 0 )) && grep -qF "[$q]: one" a.mp3.vtt && [[ ! -e $D ]] && grep -q "3 of 3 speakers named, 1 uncertain$" out'
+done
+setup q2
+print -rl -- 'speaker 1: Ann?' 'speaker 2: ?' 'speaker 3: Bob' > $S
+run
+check "uncertain + unknown: both counts in the message" '(( rc == 0 )) && grep -q "2 of 3 speakers named, 1 uncertain, 1 unknown" out'
+
+# =N: the same as another speaker.
+for ref in '=1' '= 1' '=01' '  =  1  '; do
+  setup r1
+  print -rl -- 'speaker 1: Ann' "speaker 2:$ref" 'speaker 3: Bob' > $S
+  run
+  check "same as speaker 1 ('$ref'): speakers 1 and 2 both Ann, 3 of 3 named" \
+    '(( rc == 0 )) && [[ $(grep -c "^\[Ann\]: " a.mp3.vtt) == 2 ]] && grep -q "3 of 3 speakers named$" out'
+done
+setup r2
+print -rl -- 'speaker 1: =3' 'speaker 2: =1' 'speaker 3: =2' > $S
+run
+check "a circle of 3: rc 1, names speakers.txt and the speakers" \
+  '(( rc == 1 )) && grep -q "speakers.txt: speakers refer to each other in a circle: speaker 1 = speaker 3 = speaker 2 = speaker 1" err && [[ -d $D ]]'
+setup r3
+print -rl -- 'speaker 1: Ann' 'speaker 2: =3' 'speaker 3: =1' > $S
+run
+check "chain: 2 -> 3 -> 1 is Ann for all 3" '(( rc == 0 )) && [[ $(grep -c "^\[Ann\]: " a.mp3.vtt) == 3 ]]'
+setup r4
+print -rl -- 'speaker 1: =4' 'speaker 2: Bob' 'speaker 3: Cy' > $S
+run
+check "a reference to a speaker not in the file: rc 1, says so, VTT untouched" \
+  '(( rc == 1 )) && grep -q "speakers.txt: speaker 1 is the same as speaker 4, which is not in the file" err && cmp -s a.mp3.vtt $D/original.vtt'
+setup r5
+print -rl -- 'speaker 1: =1' 'speaker 2: Bob' 'speaker 3: Cy' > $S
+run
+check "a reference to itself: rc 1" '(( rc == 1 )) && grep -q "speakers.txt: speaker 1 is the same as itself" err'
+setup r6
+print -rl -- 'speaker 1: =2' 'speaker 2: =3' 'speaker 3: =2' > $S
+run
+check "a cycle that does not include the start: rc 1" '(( rc == 1 )) && grep -q "in a circle: speaker 1 = speaker 2 = speaker 3 = speaker 2" err'
+
+# The target decides: unknown, uncertain, not named yet.
+setup r7
+print -rl -- 'speaker 1: ?' 'speaker 2: =1' 'speaker 3: Bob' > $S
+run
+check "same as an unknown: unknown too, labels kept, 1 of 3 named, 2 unknown, rc 0" \
+  '(( rc == 0 )) && grep -q "^\[SPEAKER_00\]: one" a.mp3.vtt && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "1 of 3 speakers named, 2 unknown" out'
+setup r8
+print -rl -- 'speaker 1: Ann?' 'speaker 2: =1' 'speaker 3: Bob' > $S
+run
+check "same as an uncertain: uncertain too" '(( rc == 0 )) && [[ $(grep -c "^\[Ann?\]: " a.mp3.vtt) == 2 ]] && grep -q "3 of 3 speakers named, 2 uncertain" out'
+setup r9
+print -rl -- 'speaker 1:' 'speaker 2: =1' 'speaker 3: Bob' > $S
+run
+check "same as a speaker not named yet: not named yet either, rc 1, folder kept" \
+  '(( rc == 1 )) && [[ -d $D ]] && grep -q "speaker 1, speaker 2 have no name yet" err && grep -q "1 of 3 speakers named$" out'
+print -rl -- 'speaker 1: Ann' 'speaker 2: =1' 'speaker 3: Bob' > $S
+run
+check "then naming the target finishes the merge" '(( rc == 0 )) && [[ ! -e $D ]]'

@@ -37,11 +37,23 @@
 #                            speakers.txt starts with comment lines that say how to use
 #                            it. A comment is a line whose first character, after any
 #                            spaces, is #; merge ignores it, and you can add your own
-#                            anywhere. A # inside a name is part of the name. For a
-#                            speaker you can't name, type ?: the label stays in the VTT
-#                            and the line counts as done. These count the same, whole
-#                            name, any case: unknown, a number, ., .., ..., -, speaker
-#                            and person. An empty name means not named yet.
+#                            anywhere. A # inside a name is part of the name.
+#                            Special names:
+#                              ?        a speaker you can't name: the label stays in the VTT
+#                                       and the line counts as done. These count the same,
+#                                       whole name, any case: unknown, speaker, person,
+#                                       guest, n/a, na, none, nobody, anonymous, anon, unk,
+#                                       x, tbd, someone, onbekend, spreker, persoon, niemand
+#                                       and gast, each with or without a number after it
+#                                       ("guest 2"); a number alone; a run of only ?, . or -;
+#                                       and a label such as SPEAKER_01
+#                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
+#                                       line counts as named
+#                              =3       the same person as speaker 3, so the same name,
+#                                       unknown or not-named-yet; "= 3" works too; a
+#                                       speaker not in the file, itself or a circle is an
+#                                       error
+#                              (empty)  not named yet: merge exits 1 and keeps the folder
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
@@ -447,8 +459,9 @@ cut_clips() {
   print -rl -- \
     '# Listen to the clips "speaker N, clip M.mp3" in this folder and type each' \
     "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
-    "# For a speaker you can't name for good, type ? (the label stays in the VTT). These" \
-    "# count the same: unknown, a number, ., .., ..., -, speaker and person." \
+    '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
+    '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
+    '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N.' \
     "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
     '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
@@ -464,19 +477,33 @@ cut_clips() {
   done <<< $plan
 }
 
-# Names that mean "unknown for good", matched in lower case against the whole name. A name
-# of only digits counts too. Add more here.
-typeset -a UNKNOWN_NAMES=('?' unknown . .. ... - speaker person)
-is_unknown_name() { [[ $1 == <-> ]] || (( ${UNKNOWN_NAMES[(Ie)${1:l}]} )) }
+# Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
+# lower case against the whole name. Add more here. Also unknown: a number, a run of only
+# ?, . or -, and a raw label such as SPEAKER_01.
+typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a na none nobody anonymous anon
+  unk x tbd someone onbekend spreker persoon niemand gast)
+UNKNOWN_RE='^(('${(j:|:)UNKNOWN_WORDS}')([[:space:]]+[0-9]+)?|[0-9]+|\?+|\.+|-+|speaker_[0-9]+)$'
+
+# Sets REPLY to unknown, uncertain (a name that ends in ?, such as "Ann?") or named.
+classify_name() {
+  setopt local_options extended_glob
+  local base
+  if [[ ${1:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown
+  elif [[ $1 == *'?' ]]; then
+    base=${1%%[[:space:]?]#}
+    if [[ ${base:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown; else REPLY=uncertain; fi
+  else REPLY=named
+  fi
+}
 
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
 # copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
-# name leaves its label in the VTT and counts as done.
+# name leaves its label in the VTT and counts as done. "=N" is the name of speaker N.
 merge_speakers() {
   setopt local_options extended_glob
-  local vtt dir src line name n verb
-  integer named=0 total=0 unknown=0 nlabels
-  local -a left
+  local vtt dir src line name n verb t
+  integer named=0 total=0 unknown=0 uncertain=0 nlabels
+  local -a left chain counts
   local -A names unk
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
@@ -507,13 +534,32 @@ merge_speakers() {
     (( n >= 1 )) || die "$dir/speakers.txt: speakers count from 1, got: $line"
     (( ! ${+names[$n]} )) || die "$dir/speakers.txt: speaker $n appears twice"
     names[$n]=$name
-    total+=1
+  done < "$dir/speakers.txt"
+
+  total=${#names}
+  for n in ${(kno)names}; do
+    name=$names[$n]
+    chain=($n)
+    while [[ $name =~ '^=[[:space:]]*([0-9]+)$' ]]; do
+      t=$(( 10#$match[1] ))
+      (( ${+names[$t]} )) || die "$dir/speakers.txt: speaker ${chain[-1]} is the same as speaker $t, which is not in the file"
+      if (( ${chain[(Ie)$t]} )); then
+        (( ${#chain} == 1 )) && die "$dir/speakers.txt: speaker $t is the same as itself"
+        die "$dir/speakers.txt: speakers refer to each other in a circle: ${(j: = :)${(@)chain/#/speaker }} = speaker $t"
+      fi
+      chain+=($t)
+      name=$names[$t]
+    done
     [[ -n $name ]] || continue
-    if is_unknown_name $name; then unknown+=1; unk[$n]=1; continue; fi
+    classify_name $name
+    case $REPLY in
+      unknown) unknown+=1; unk[$n]=1; continue ;;
+      uncertain) uncertain+=1 ;;
+    esac
     named+=1
     # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
     print -r -- "$n"$'\t'"$name" >> "$WORK/names"
-  done < "$dir/speakers.txt"
+  done
 
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
@@ -532,7 +578,9 @@ merge_speakers() {
     { print }' "$src" > "$TMPVTT" || die "could not rewrite $vtt"
   mv -f "$TMPVTT" "$vtt"
   TMPVTT=""
-  print -r -- "Wrote: $vtt with $named of $total speakers named${${unknown:#0}:+, $unknown unknown}"
+  (( uncertain )) && counts+=("$uncertain uncertain")
+  (( unknown )) && counts+=("$unknown unknown")
+  print -r -- "Wrote: $vtt with $named of $total speakers named${${(j:, :)counts}:+, ${(j:, :)counts}}"
 
   left=($(awk -v unk=" ${(kj: :)unk} " '
     /^\[SPEAKER_[0-9]+\]: / {

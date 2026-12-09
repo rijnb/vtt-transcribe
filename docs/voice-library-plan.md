@@ -83,9 +83,10 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
 # A name followed by "(guess 0.84)" was filled in from earlier recordings, with
 # its similarity score. Listen to its clip: leave it if it is right, or replace it
-# with the right name. For a speaker you can't name for good, type ? (the label
-# stays in the VTT). These count the same: unknown, a number, ., .., ..., -, speaker
-# and person.
+# with the right name. For a speaker you can never name, type ? (the label stays in
+# the VTT). Words like unknown, speaker, guest, a number, . or - count the same. If
+# you are unsure of a name, type it with a ?, such as Ann?. For the same person as
+# speaker N, type =N.
 # Then run: vtt-transcribe.sh -i meeting.mp3 -s merge
 # Lines that start with # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
@@ -108,6 +109,8 @@ Merge reads `Ann (guess 0.84)` as the name "Ann". It compares the final names wi
 | Filled a blank line with a known name | A new voiceprint for that person. This is how a person gets a 2nd voiceprint, for example online and live. |
 | Filled a blank line with a new name | A new person. |
 | Typed an unknown name, such as `?` | Nothing is learned. The label stays in the VTT and the line counts as done. |
+| Typed an uncertain name, such as `Ann?` | Nothing is learned. The VTT gets `Ann?` and the line counts as named. |
+| Typed `=3` | Speaker 3's outcome applies to this speaker too. When speaker 3 is learned as a person, both labels' voiceprints go to that person: this is how 1 person split into several labels is joined. |
 | Left a line blank | Nothing. Merge then exits 1 and keeps the folder, because the speaker is not named yet. |
 
 The library keys each voiceprint by its source, the recording and the label. A later merge of the same recording therefore moves a voiceprint to its new owner instead of adding a 2nd one, and running merge twice leaves the same library as running it once. A merge learns only from speakers with at least `S` seconds of speech.
@@ -142,6 +145,9 @@ Taken on 2026-12-09:
 - `--voices forget` takes an extended regular expression that must match the whole name.
 - `speakers.txt` allows `#` comment lines, and extract writes an explanation at the top.
 - A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the folder and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` folder prints that the VTT is already merged and exits 0, even when unknown labels remain.
+- More unknown names, in the same table: each unknown word (`unknown`, `speaker`, `person`, `guest`, `n/a`, `na`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `x`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand`, `gast`), alone or followed by a number; a raw label such as `SPEAKER_01`; a run of only `?`, `.` or `-`; and digits only. They replace the shorter list in the previous decision.
+- An uncertain name is a real name followed by `?`, such as `Ann?` or `Ann ?`. The VTT gets it as typed, the line counts as named and merge counts it as uncertain, and the library never learns it. A name that is only `?`s, or an unknown word followed by `?`, is unknown.
+- `speaker 7: =3` (or `= 3`) means speaker 7 is the same as speaker 3. Chains resolve. A reference to a speaker not in the file, to itself, or in a circle is an error that names `speakers.txt`. A `=N` line counts like its target. In the library, both labels' voiceprints go to the same person.
 
 ## Open decisions
 
