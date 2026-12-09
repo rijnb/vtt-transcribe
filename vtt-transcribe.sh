@@ -437,6 +437,8 @@ while (( $# )); do
       esac
       (( $# > nvalues )) || die "$1 $2 needs $need"
       VOICE_ARGS=("${(@)argv[3,nvalues+1]}")
+      # Else -v forget -i a.mp3 would take -i as the REGEX, and the error would be about a.mp3.
+      for v in "${VOICE_ARGS[@]}"; do [[ $v != -* ]] || die "$1 $2 needs $need, not an option: $v"; done
       OPTS+=("${(@)argv[2,nvalues+1]}"); shift $nvalues ;;
     --set-date)
       (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"

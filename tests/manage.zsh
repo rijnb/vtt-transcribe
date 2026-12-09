@@ -189,8 +189,9 @@ fails "a command and learn" "--voices is given twice, as off and as list" --voic
 fails "an unknown mode" "--voices wants learn, off, list, rename, forget or trim, not: all" --voices all
 fails "rename without NEW" "--voices rename needs OLD and NEW" --voices rename Ann
 fails "forget without REGEX" "-v forget needs a REGEX" -v forget
-go --voices rename -x -y
-check "rename takes its 2 values as they are, also when they start with -" '(( rc == 1 )) && grep -q "nobody in the voice library is called \"-x\"" err'
+fails "forget with an option where the REGEX goes" "-v forget needs a REGEX, not an option: -i" -v forget -i a.mp3
+fails "rename with an option as OLD" "--voices rename needs OLD and NEW, not an option: -i" --voices rename -i a.mp3
+fails "rename with an option as NEW" "--voices rename needs OLD and NEW, not an option: --force" --voices rename Ann --force
 
 # The commands need WhisperX's Python, as learning does.
 setup p1; before=$(sum)
