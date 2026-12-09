@@ -175,15 +175,16 @@ for u in '? ?' '?? ?' '? ? ?'; do
     '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "2 of 3 speakers named, 1 unknown$" out'
 done
 
-# A name that starts with = must be =N or =N?. A name with letters gets the hint to drop the =.
-for m in '=Ann' '= Ann' '=1st' '=3rd' '=1x' '=Ann?' '=Ann Lee'; do
+# A name that starts with = must be =N or =N?. A letter right after the = gets the hint to
+# drop the =; a digit first reads as a mistyped =N.
+for m in '=Ann' '= Ann' '=Ann?' '=Ann Lee'; do
   setup m
   print -rl -- "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
   check "'$m': rc 1, says it is not =N and to write a name without =, VTT untouched, folder kept" \
     '(( rc == 1 )) && grep -qF "speakers.txt: \"$m\" is not =N; for a name, write it without =, such as Ann" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
 done
-for m in '=' '=+1' '=-1' '= ' '=3 4' '=?' '=3?4' '=3 ? ?' '=??'; do
+for m in '=' '=+1' '=-1' '= ' '=3 4' '=?' '=3?4' '=3 ? ?' '=??' '=1st' '=3rd' '=1x'; do
   setup m
   print -rl -- "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
@@ -195,6 +196,11 @@ print -rl -- 'speaker 1: =3 4' 'speaker 2: Ann' 'speaker 3: Bob' > $S
 run
 check "=3 4 gives the exact message" \
   'grep -qF "speakers.txt: \"=3 4\" is not =N or =N?; for the same person as speaker 3, type =3, or =3? if unsure" err'
+setup m4
+print -rl -- 'speaker 1: =1x' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+run
+check "=1x reads as a mistyped =1" \
+  'grep -qF "speakers.txt: \"=1x\" is not =N or =N?; for the same person as speaker 1, type =1, or =1? if unsure" err'
 setup m3
 print -rl -- 'speaker 1: Ann' 'speaker 2: =Bob' 'speaker 3: Bob' > $S
 run

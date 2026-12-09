@@ -511,7 +511,8 @@ check_ref() {
     (( ${#match[1]##0#} <= 9 )) || die "$dir/speakers.txt: \"$1\" has a speaker number that is too large (at most 9 digits)"
     return 0
   fi
-  [[ $1 =~ '[[:alpha:]]' ]] &&
+  # A letter first reads as a name, such as =Ann; a digit first as a mistyped =N, such as =1x.
+  [[ $1 =~ '^=[[:space:]]*[[:alpha:]]' ]] &&
     die "$dir/speakers.txt: \"$1\" is not =N; for a name, write it without =, such as Ann"
   [[ $1 =~ '([0-9]{1,9})' ]] && digits=${match[1]}
   die "$dir/speakers.txt: \"$1\" is not =N or =N?; for the same person as speaker $digits, type =$digits, or =$digits? if unsure"
@@ -519,7 +520,8 @@ check_ref() {
 
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
 # copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
-# name leaves its label in the VTT and counts as done. "=N" is the name of speaker N, and "=N?" is that name with a ? when it is a real one.
+# name leaves its label in the VTT and counts as done. "=N" is the name of speaker N, and
+# "=N?" is that name with a ? when it is a real one.
 merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
