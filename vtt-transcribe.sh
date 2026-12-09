@@ -66,9 +66,13 @@
 #                            keep the name or type the right one over it. The merge reads
 #                            only a trailing "(guess N.NN)" as that marker and drops it:
 #                            Ann (guess 0.84) is the name Ann, while Ann (HR) stays as
-#                            typed. A guess is also written to guesses.json in the
-#                            directory. Extract only reads the library, and without one
-#                            every name is blank.
+#                            typed. When 2 people are about as likely (scores within
+#                            0.05, the best at least 0.6), the line holds both: "speaker
+#                            2: Ann|Bob (guess 0.62|0.58)". A name with a | is a choice,
+#                            not a name: keep 1 name, or the merge exits 1 and keeps the
+#                            directory, so a real name must not contain |. Guesses are
+#                            also written to guesses.json in the directory. Extract only
+#                            reads the library, and without one every name is blank.
 #                            Special names:
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
@@ -629,8 +633,9 @@ cut_clips() {
 }
 
 # A name that was filled in from the voice library is followed by this marker in speakers.txt:
-# "Ann (guess 0.84)". The merge reads the same form, see GUESS_RE.
-GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+\)$'
+# "Ann (guess 0.84)". When 2 people are about as likely, both are in it: "Ann|Bob (guess 0.62|0.58)".
+# The merge reads the same forms, see GUESS_RE, and a name with a | is not a name but a choice.
+GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+(\|[0-9]+\.[0-9]+)?\)$'
 
 # The names the voice library guesses, in GUESSED: speaker number -> "Ann (guess 0.84)". Matches the
 # voiceprints of this recording (see write_voiceprints) with ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/
@@ -657,7 +662,7 @@ match_voices() {
   fi
   # Lines of N, name and score, split by tabs; a warning of guess-lines is the same stream.
   for line in ${(f)msgs}; do
-    [[ $line == [0-9]##$'\t'*$'\t'[0-9.]## ]] || { warn "voices: $line"; continue; }
+    [[ $line == [0-9]##$'\t'*$'\t'[0-9.\|]## ]] || { warn "voices: $line"; continue; }
     GUESSED[${line%%$'\t'*}]="${${line#*$'\t'}%$'\t'*} (guess ${line##*$'\t'})"
   done
   # No guess: nothing changes, and no file about it.
@@ -675,6 +680,8 @@ write_speakers_txt() {
     (( ${#GUESSED} )) && print -rl -- \
       '# A name with (guess 0.84) was filled in from earlier recordings, with its similarity score;' \
       '# listen to its clips and keep it, or type the right name over it.'
+    (( ${#${(M)GUESSED:#*\|*}} )) && print -r -- \
+      '# Ann|Bob (guess 0.62|0.58) means it is 1 of the 2: keep the right name, or type another.'
     print -rl -- \
       '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
       '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
@@ -759,7 +766,7 @@ merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t tmp
   integer named=0 total=0 unknown=0 uncertain=0 nlabels ref_uncertain
-  local -a chain counts read_unknown noname noline
+  local -a chain counts read_unknown noname noline choice
   local -A names labeled
   vtt_of_file
   vtt=$REPLY
@@ -828,6 +835,10 @@ merge_speakers() {
     done
     (( ${+labeled[$n]} )) || continue
     if [[ -z $name ]]; then noname+=($n); continue; fi
+    # "Ann|Bob" is a choice between 2 names, not a name: it is not named yet, whatever follows it.
+    if [[ $name == *'|'* ]]; then
+      choice+=("speaker $n has $(( ${#name//[^|]/} + 1 )) candidates ($name); keep 1 name"); continue
+    fi
     classify_name $name
     # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
     if (( ref_uncertain )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
@@ -868,13 +879,14 @@ merge_speakers() {
     (( ${#noname} == 1 )) && verb=has || verb=have
     warn "${(j:, :)${(@)noname/#/speaker }} $verb no name yet; type it in $dir/speakers.txt and merge again"
   fi
+  for line in $choice; do warn "$line and merge again"; done
   if (( ${#noline} == 1 )); then
     warn "speaker $noline has no line in $dir/speakers.txt; add \"speaker $noline: \", type the name after the colon and merge again"
   elif (( ${#noline} )); then
     warn "${(j:, :)${(@)noline/#/speaker }} have no line in $dir/speakers.txt;" \
       "add ${(j:, :)${(@)noline/(#m)*/\"speaker $MATCH: \"}}, type each name after its colon and merge again"
   fi
-  (( ! ${#noname} && ! ${#noline} )) || exit 1
+  (( ! ${#noname} && ! ${#noline} && ! ${#choice} )) || exit 1
   if [[ $MODE == merge ]]; then
     rm -rf "$dir"
     print -r -- "Removed: $dir"

@@ -81,7 +81,9 @@ Voiceprints that come from the recording being matched don't count, see job 3 ab
 
 If 2 people score within a small margin of each other for 1 speaker, the line stays blank. A blank line costs 1 name. A wrong guess costs a wrong transcript.
 
-As built in `lib/voices.py` (`T`, `S` and `MARGIN` are constants at the top of the file, set by the phase 0 result): `T` = 0.6, `S` = 10 seconds, margin = 0.05. Scores are cosines rounded to 4 decimals, and a score of exactly `T` counts. The margin rule looks at the 2 best different people, also when the 2nd is below `T`, and a gap of 0.05 or less gives no guess for that speaker. So 0.62 next to 0.58 is blank: a near tie is a coin toss, and a blank line costs less than a wrong name. The rule is judged for each speaker before names are given out, so a speaker that is blank by margin stays blank even when its first choice is taken by another speaker. The names then go greedily from the highest score down. A speaker whose first choice is taken gets its next candidate, and that candidate has passed `T` and the margin rule too. `decide()` is the pure function that holds these rules, so build phases 4 and 5 reuse it.
+As built in `lib/voices.py` (`T`, `S` and `MARGIN` are constants at the top of the file, set by the phase 0 result): `T` = 0.6, `S` = 10 seconds, margin = 0.05. Scores are cosines rounded to 4 decimals, and a score of exactly `T` counts. The margin rule looks at the 2 best different people, also when the 2nd is below `T`, and a gap of 0.05 or less gives no guess for that speaker. So 0.62 next to 0.58 gets no name: a near tie is a coin toss, and a blank line costs less than a wrong name. Such a speaker is not just blank, see the near-tie hint below. The rule is judged for each speaker before names are given out, so a speaker that is blank by margin stays blank even when its first choice is taken by another speaker. The names then go greedily from the highest score down. A speaker whose first choice is taken gets its next candidate, and that candidate has passed `T` and the margin rule too. `decide()` is the pure function that holds these rules, and returns the guesses and the near ties, so build phases 4 and 5 reuse it.
+
+**Near-tie hint.** When the margin rule blanks a speaker, its best score is at least `T` and no 3rd person is within the margin of the best, `decide()` also reports the 2 people as a tie, best first. Extract then writes both names as a hint instead of a blank line, such as `speaker 2: Ann|Bob (guess 0.62|0.58)`. The speaker takes no name in the greedy assignment, so a person in a hint stays free for another speaker. If the best is below `T`, or a 3rd person is also within the margin of the best, the line stays blank.
 
 ### Extract
 
@@ -108,6 +110,8 @@ As built in `lib/voices.py` (`T`, `S` and `MARGIN` are constants at the top of t
  "guesses": {"SPEAKER_00": {"name": "Ann", "score": 0.84}}}
 ```
 
+A speaker in a near tie has no guess but a hint, in an extra key `ties` that is only there when some speaker has one: `"ties": {"SPEAKER_01": [["Ann", 0.62], ["Bob", 0.58]]}`, the better one first. Extract removes `guesses.json` when it holds neither a guess nor a tie.
+
 `match` reads the library and never writes to it. A missing library file is an empty library: no guesses, exit 0. A library that cannot be read, is not valid JSON, is not version 1 or has no `people` list gives 1 warning that names the file and no guesses, also with exit 0, and the file stays as it was. A voiceprint or person in an otherwise valid library that has no name, no `source.recording` or no usable 256-number vector is skipped, and 1 warning names the file and the count. `match` exits 1 and writes nothing only when its own `VOICEPRINTS` file cannot be used.
 
 If the file cannot be written (no `speaker_embeddings` in the JSON, no usable vector, a recording that cannot be read), extract still succeeds with the VTT, the clips and `speakers.txt`, and warns that this recording has no voiceprints. Such a recording cannot be matched or learned from later.
@@ -119,15 +123,19 @@ If the file cannot be written (no `speaker_embeddings` in the JSON, no usable ve
 # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
 # A name with (guess 0.84) was filled in from earlier recordings, with its similarity score;
 # listen to its clips and keep it, or type the right name over it.
+# Ann|Bob (guess 0.62|0.58) means it is 1 of the 2: keep the right name, or type another.
 # For a speaker you can never name, type ? (the label stays in the VTT). Words like
 # unknown, speaker, guest, a number, . or - count the same. If you are unsure of a
 # name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.
 # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
 # Lines whose first character, after any spaces, is # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
-speaker 2:
+speaker 2: Cy|Di (guess 0.62|0.58)
 speaker 3: Bob (guess 0.79)
+speaker 4:
 ```
+
+The 2 explanation lines about `(guess ...)` are only there when the file has a guess, and the line about `Ann|Bob` only when it has a hint. Without a library the header is the plain one. A name with a `|` is a choice between candidates, not a name, so a real name must not contain `|`. Merge counts such a line as not named yet, also with a `?` after it, such as `Cy|Di?`: it says `speaker 2 has 2 candidates (Cy|Di); keep 1 name and merge again`, exits 1 and keeps the directory, like a blank line. It is never written into the VTT and never learned. A `=N` that points at such a line is a choice too. After the user types 1 name over it, the usual rules apply.
 
 A comment is a whole line whose first character, after any spaces, is `#`. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name. The user may add comment lines anywhere, and merge ignores them. This works without the voice library too, so it can be built first.
 
@@ -148,7 +156,7 @@ Merge reads `Ann (guess 0.84)` as the name "Ann". It compares the final names wi
 | Typed `=3` | Speaker 3's outcome applies to this speaker too. When speaker 3 is learned as a person, both labels' voiceprints go to that person: this is how 1 person split into several labels is joined. |
 | Typed `=3?` | Probably the same person as speaker 3. A real name there, such as `Ann`, becomes the uncertain name `Ann?` here. Unknown stays unknown, and not named yet stays not named yet. Nothing is learned for this speaker. |
 | Typed `=Ann` or any other name that starts with `=` and is not `=N` or `=N?` | An error that names `speakers.txt`. Write a name without the `=`. |
-| Left a line blank | Nothing. Merge then exits 1 and keeps the directory, because the speaker is not named yet. |
+| Left a line blank, or left a hint such as `Ann|Bob` | Nothing. Merge then exits 1 and keeps the directory, because the speaker is not named yet. |
 
 The library keys each voiceprint by its source, the recording and the label. A later merge of the same recording therefore moves a voiceprint to its new owner instead of adding a 2nd one, and running merge twice leaves the same library as running it once. A merge learns only from speakers with at least `S` seconds of speech.
 
@@ -241,7 +249,7 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 1. **Done: comments in `speakers.txt`, and `-v` freed up.** This phase needed no voice library. Extract writes the comment header, and merge skips comment lines. `-v` is refused: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
 2. **Done: voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
 3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
-4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and merge strips the marker. Tests in `tests/prefill.zsh`.
+4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and the near-tie hint `Ann|Bob (guess 0.62|0.58)`. Merge strips the marker and counts a name with a `|` as not named yet. Tests in `tests/prefill.zsh` and `tests/voices-match.zsh`.
 5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
 6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, and the cap of 10 voiceprints per person. Tests per command, including `forget` with a regex that matches part of a name only, a regex that matches nobody, and an 11th voiceprint dropping the oldest.
 7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.

@@ -8,11 +8,12 @@ D=a.mp3.vtt.speakers
 S=$D/speakers.txt
 export FAKE_LONG=1   # both speakers have more than the 10 s of speech that matching needs
 
-# mklib FILE COS: a library with Ann, whose voiceprint has cosine COS with the stub's speaker 1
-# (SPEAKER_00), and Bob, whose voiceprint is far from both stub speakers.
+# mklib COS...: a library with Ann, whose voiceprint has cosine COS with the stub's speaker 1
+# (SPEAKER_00), then Cy and Di for a 2nd and 3rd COS, and Bob, whose voiceprint is far from both
+# stub speakers.
 cat > $W/mklib.py <<'PY'
 import json, math, sys
-out, cos = sys.argv[1], float(sys.argv[2])
+out, coss = sys.argv[1], [float(c) for c in sys.argv[2:]]
 u = [float("%.6g" % (1 + i / 256)) for i in range(256)]     # the stub's SPEAKER_00
 w = [1.0 if i % 2 == 0 else -1.0 for i in range(256)]       # the stub's SPEAKER_01
 nu = math.hypot(*u); u = [x / nu for x in u]
@@ -21,14 +22,15 @@ z = [0.0, 0.0, 1.0] + [0.0] * 253                            # made orthogonal t
 for a in (u, w, u, w):
     d = sum(p * q for p, q in zip(z, a)); z = [q - d * p for p, q in zip(a, z)]
 nz = math.hypot(*z); z = [x / nz for x in z]
-ann = [cos * a + math.sqrt(1 - cos * cos) * b for a, b in zip(u, z)]
+def at(cos): return [cos * a + math.sqrt(1 - cos * cos) * b for a, b in zip(u, z)]
 bob = [1.0] + [0.0] * 255
 def person(name, vec):
     return {"name": name, "voiceprints": [{"source": {"recording": "sha256:other", "label": "SPEAKER_07"},
                                            "added": "2026-12-01", "seconds": 60.0, "vector": vec}]}
-json.dump({"version": 1, "people": [person("Ann", ann), person("Bob", bob)]}, open(out, "w"))
+people = [person(n, at(c)) for n, c in zip(["Ann", "Cy", "Di"], coss)] + [person("Bob", bob)]
+json.dump({"version": 1, "people": people}, open(out, "w"))
 PY
-mklib() { mkdir -p $XDG_CONFIG_HOME/vtt-transcribe; "$PYX" $W/mklib.py $XDG_CONFIG_HOME/vtt-transcribe/voices.json $1; }
+mklib() { mkdir -p $XDG_CONFIG_HOME/vtt-transcribe; "$PYX" $W/mklib.py $XDG_CONFIG_HOME/vtt-transcribe/voices.json "$@"; }
 LIBF=$XDG_CONFIG_HOME/vtt-transcribe/voices.json
 go() { $T "$@" </dev/null >out 2>err; rc=$?; }
 # g EXPR: a Python expression on the data of $D/guesses.json
@@ -159,9 +161,56 @@ go -s extract -i a.mp3 -d relative
 check "a name that starts with = is not filled in: blank, 1 warning, merge is not broken" \
   '(( rc == 0 )) && grep -qx "speaker 1: " $S && [[ $(grep -c "voices:" err) == 1 ]] && grep -q "not a name that speakers.txt can hold" err'
 
+# A near tie: 2 people within the margin, the best at least T, gives both names as a hint.
+fresh t1; print -r -- x > a.mp3; mklib 0.62 0.58
+go -s extract -i a.mp3 -d relative
+grep '^#' $S | sed -n 3,5p | sed 's/^/  | /'; grep '^speaker' $S | sed 's/^/  | /'
+check "a near tie: both names with both scores, best first" '(( rc == 0 )) && grep -qxF "speaker 1: Ann|Cy (guess 0.62|0.58)" $S && grep -qx "speaker 2: " $S'
+check "a near tie: the header explains the hint, and the file keeps its shape" \
+  'grep -qF "# Ann|Bob (guess 0.62|0.58) means it is 1 of the 2: keep the right name, or type another." $S && grep -qF "(guess 0.84) was filled in" $S && speakers_file_ok $S 2'
+check "a near tie: guesses.json has the tie and no guess, clips for every speaker" \
+  '[[ $(g "d[\"guesses\"]") == "{}" && $(g "d[\"ties\"]") == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Cy'"'"', 0.58]]}" ]] && [[ -f "$D/speaker 1, clip 1.mp3" && -f "$D/speaker 2, clip 1.mp3" ]]'
+check "a near tie: no warning" '! grep -q "voices:" err'
+fresh t1b; print -r -- x > a.mp3; mklib 0.84
+go -s extract -i a.mp3 -d relative
+check "no tie: the header does not mention the hint, and guesses.json has no ties key" '! grep -qF "Ann|Bob" $S && [[ $(g "\"ties\" in d") == False ]]'
+fresh t2; print -r -- x > a.mp3; mklib 0.58 0.56
+go -s extract -i a.mp3 -d relative
+check "a near tie with the best below T: blank, no guesses.json" '(( rc == 0 )) && grep -qx "speaker 1: " $S && [[ ! -e $D/guesses.json ]]'
+fresh t3; print -r -- x > a.mp3; mklib 0.62 0.60 0.58
+go -s extract -i a.mp3 -d relative
+check "a 3-way tie: blank, no guesses.json" '(( rc == 0 )) && grep -qx "speaker 1: " $S && [[ ! -e $D/guesses.json ]]'
+fresh t4; print -r -- x > a.mp3; mklib 0.62 0.58 0.50
+go -s extract -i a.mp3 -d relative
+check "a 3rd person outside the margin of the best: still the hint of 2" 'grep -qxF "speaker 1: Ann|Cy (guess 0.62|0.58)" $S'
+
+# Merge: a name with | is a choice, not a name.
+tie_merge() {   # TEXT1 [TEXT2]: extract with a tie for speaker 1, type TEXT1 and TEXT2 (default Bob), merge
+  fresh tm; print -r -- x > a.mp3; mklib 0.62 0.58
+  go -s extract -i a.mp3 -d relative
+  print -rl -- "speaker 1: $1" "speaker 2: ${2:-Bob}" > $S
+  go -s merge -i a.mp3
+}
+fresh tm; print -r -- x > a.mp3; mklib 0.62 0.58
+go -s extract -i a.mp3 -d relative
+go -s merge -i a.mp3
+check "an untouched hint: exit 1, the directory is kept, the message names the 2 candidates" \
+  '(( rc == 1 )) && [[ -d $D ]] && grep -qx "vtt-transcribe.sh: speaker 1 has 2 candidates (Ann|Cy); keep 1 name and merge again" err && grep -q "speaker 2 has no name yet" err'
+check "an untouched hint: the VTT keeps the label for it and has no | name" '! grep -q "|" a.mp3.vtt && grep -q "^\[SPEAKER_00\]: " a.mp3.vtt && grep -q "0 of 2 speakers named" out'
+tie_merge 'Ann|Cy (guess 0.62|0.58)'; check "the hint keeps its marker: still a choice, rc 1, 1 of 2 named" '(( rc == 1 )) && grep -q "1 of 2 speakers named" out && grep -q "^\[Bob\]: " a.mp3.vtt && [[ -d $D ]]'
+tie_merge 'Ann|Cy'; check "the choice without the marker: rc 1" '(( rc == 1 )) && grep -q "speaker 1 has 2 candidates (Ann|Cy)" err'
+tie_merge 'Ann (guess 0.62|0.58)'; check "the user kept Ann and the marker stayed: Ann, rc 0, directory gone" '(( rc == 0 )) && grep -q "^\[Ann\]: " a.mp3.vtt && [[ ! -e $D ]]'
+tie_merge 'Cy'; check "the user kept Cy: named, rc 0" '(( rc == 0 )) && grep -q "^\[Cy\]: " a.mp3.vtt'
+tie_merge 'Ann?'; check "the user kept Ann?: uncertain, rc 0" '(( rc == 0 )) && grep -q "^\[Ann?\]: " a.mp3.vtt && grep -q "1 uncertain" out'
+tie_merge '?'; check "the user typed ?: unknown, rc 0" '(( rc == 0 )) && grep -q "1 unknown" out'
+tie_merge 'Ann|Cy?'; check "Ann|Cy? is still 2 candidates: rc 1" '(( rc == 1 )) && grep -q "speaker 1 has 2 candidates (Ann|Cy?)" err'
+tie_merge 'Ann|Cy|Di'; check "3 names: 3 candidates, rc 1" '(( rc == 1 )) && grep -q "speaker 1 has 3 candidates" err'
+tie_merge 'Ann|Cy (guess 0.62|0.58)' '=1'; check "=1 on a choice: speaker 2 is a choice too, 0 of 2 named, rc 1" '(( rc == 1 )) && grep -q "0 of 2 speakers named" out && grep -q "speaker 2 has 2 candidates" err'
+tie_merge 'Ann|Cy (guess 0.62|0.58)' '=1?'; check "=1? on a choice: also a choice, rc 1" '(( rc == 1 )) && grep -q "speaker 2 has 2 candidates" err'
+
 # The help and the README describe the marker.
 $T -h > help.txt
 for doc in help.txt $ROOT/README.md; do
-  check "${doc:t} describes the (guess 0.84) marker and the local library" \
-    'grep -qF "(guess 0.84)" $doc && grep -q "voices.json" $doc'
+  check "${doc:t} describes the (guess 0.84) marker, the Ann|Bob hint and the local library" \
+    'grep -qF "(guess 0.84)" $doc && grep -q "voices.json" $doc && grep -qF "(guess 0.62|0.58)" $doc'
 done

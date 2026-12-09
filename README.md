@@ -125,7 +125,13 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    speaker 2:
    ```
 
-   A guessed name is a suggestion. Listen to its clips, then keep it or type the right name over it. A header line explains the marker. Every speaker still gets its clips. The names come from the library on your machine, which extract only reads, and `guesses.json` in the directory records them. The merge reads a trailing `(guess N.NN)`, with any spaces before it, as the marker and leaves it out of the name: `Anna (guess 0.84)` is the name `Anna`, and `Anna? (guess 0.84)` is the uncertain name `Anna?`. Anything else in parentheses stays in the name, such as `Anna (HR)` or `Anna (guess)`. Without a library, or without a speaker the library knows, every name is blank. If the library cannot be read, extract warns once and leaves the names blank. The merge does not add to the library yet.
+   A guessed name is a suggestion. Listen to its clips, then keep it or type the right name over it. A header line explains the marker. Every speaker still gets its clips. The names come from the library on your machine, which extract only reads, and `guesses.json` in the directory records them. The merge reads a trailing `(guess N.NN)`, with any spaces before it, as the marker and leaves it out of the name: `Anna (guess 0.84)` is the name `Anna`, and `Anna? (guess 0.84)` is the uncertain name `Anna?`. Anything else in parentheses stays in the name, such as `Anna (HR)` or `Anna (guess)`. When 2 people are about as likely, with scores within 0.05 and the best at least 0.6, the line holds both names and both scores, the better one first:
+
+   ```
+   speaker 2: Anna|Pieter (guess 0.62|0.58)
+   ```
+
+   A name with a `|` is a choice, not a name. Keep 1 name and type it over the line. The merge treats a line that still has a `|`, even `Anna|Pieter?`, as not named yet: it says `speaker 2 has 2 candidates (Anna|Pieter); keep 1 name and merge again`, exits 1 and keeps the directory. It never writes such a line into the VTT. So a real name must not contain `|`. If a third person is also within 0.05 of the best, or the best is below 0.6, the line stays blank. Without a library, or without a speaker the library knows, every name is blank. If the library cannot be read, extract warns once and leaves the names blank. The merge does not add to the library yet.
 
    Some names mean something special:
 

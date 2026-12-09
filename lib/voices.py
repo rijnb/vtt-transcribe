@@ -24,6 +24,9 @@
 #    "recording": "sha256:<hex>",
 #    "guesses": {"SPEAKER_00": {"name": "Ann", "score": 0.84}, ...}}     only labels with a guess
 #
+# A label in a near tie has no guess, but a hint, in an extra key "ties" that is there only when
+# some label has one: {"SPEAKER_01": [["Ann", 0.62], ["Bob", 0.58]]}, the better one first.
+#
 # The rules are in docs/voice-library-plan.md, "Matching"; decide() below holds them. A missing
 # library is an empty one. A library that cannot be read, or has the wrong shape, gives 1
 # warning on stderr naming the file and no guesses, exit 0. A voiceprint in it that is invalid
@@ -34,9 +37,10 @@
 #   python -P lib/voices.py guess-lines GUESSES.json
 #
 # guess-lines prints the guesses of a guesses.json for speakers.txt, 1 line per guess, sorted by
-# speaker number: N, a tab, the name, a tab, the score with 2 decimals. N is the label's number
+# speaker number: N, a tab, the name, a tab, the score with 2 decimals. A tie is 1 line too, with
+# both names and both scores joined by |: "2<TAB>Ann|Bob<TAB>0.62|0.58". N is the label's number
 # plus 1, so SPEAKER_00 is speaker 1. A guess that speakers.txt cannot hold (a label that is not
-# SPEAKER_NN, a name with a control character, with spaces around it or starting with =) is left
+# SPEAKER_NN, a name with a control character or a |, with spaces around it or starting with =) is left
 # out, with a warning on stderr. It exits 1 when GUESSES.json cannot be used.
 #
 # The file imports only the standard library, so -P keeps this directory off sys.path.
@@ -156,7 +160,11 @@ def cosine(a, b):
 
 
 def decide(speakers, people, recording):
-    """The names to pre-fill: {label: (name, score)}, only for labels with a guess.
+    """The names to pre-fill: ({label: (name, score)}, {label: [(name, score), (name, score)]}).
+
+    The 1st dict has the labels with a guess. The 2nd has the labels in a near tie: the 2 best
+    people are within MARGIN of each other, the best has at least T, and nobody else is within
+    MARGIN of the best. Such a label takes no name in the 1st dict, and the 2 people are only a hint.
 
     speakers: {label: (seconds, vector)} of the recording being matched.
     people: {name: [(source recording id, vector), ...]}, the library.
@@ -165,10 +173,11 @@ def decide(speakers, people, recording):
     A speaker with at least S seconds scores each person as the highest cosine between its
     vector and any of the person's voiceprints. A speaker whose 2 best people are within MARGIN
     of each other gets no guess, even when the 2nd is below T. Candidates score at least T.
-    The names are then given
-    from the highest score down, each person at most once, each speaker at most once.
+    The names are then given from the highest score down, each person at most once, each speaker
+    at most once.
     """
     pairs = []   # (score, label, name) of every candidate of a speaker that passed the margin rule
+    ties = {}
     for label, (seconds, vector) in speakers.items():
         if seconds < S:
             continue
@@ -181,6 +190,9 @@ def decide(speakers, people, recording):
         # The margin counts every person, also one below T: a guess at 0.62 next to someone
         # at 0.58 is a coin toss, and a blank line costs less than a wrong name.
         if len(scores) > 1 and round(scores[0][0] - scores[1][0], 4) <= MARGIN:
+            # A hint only when the best is a real match and exactly 2 people are that close.
+            if scores[0][0] >= T and not (len(scores) > 2 and round(scores[0][0] - scores[2][0], 4) <= MARGIN):
+                ties[label] = scores[:2]
             continue
         pairs += [(score, label, name) for score, name in scores if score >= T]
     guesses = {}
@@ -189,7 +201,7 @@ def decide(speakers, people, recording):
         if label not in guesses and name not in taken:
             guesses[label] = (name, score)
             taken.add(name)
-    return guesses
+    return guesses, ties
 
 
 def read_library(path, warn):
@@ -257,25 +269,41 @@ def match(voiceprints_path, library_path, out_path):
     if reason:
         return reason
     people = read_library(library_path, lambda msg: print(msg, file=sys.stderr))
-    guesses = {label: {"name": name, "score": score} for label, (name, score) in decide(speakers, people, recording).items()}
-    return write_json(out_path, {"version": VERSION, "recording": recording, "guesses": guesses})
+    decided, ties = decide(speakers, people, recording)
+    out = {"version": VERSION, "recording": recording,
+           "guesses": {label: {"name": name, "score": score} for label, (name, score) in decided.items()}}
+    if ties:
+        out["ties"] = {label: [[name, score] for score, name in pair] for label, pair in ties.items()}
+    return write_json(out_path, out)
 
 
 def guess_lines(path, warn):
     """The lines "N<TAB>name<TAB>score" of a guesses.json, or the reason it is unusable."""
+    def holds(label, name, score):
+        """The speaker number of a guess that speakers.txt can hold, else None, with a warning."""
+        m = re.fullmatch(r"SPEAKER_([0-9]{1,9})", label)
+        if not m or not isinstance(name, str) or not is_number(score):
+            warn(f"the guess for {label} in {path} is not usable and is left out")
+        elif (name != name.strip() or name.startswith("=") or "|" in name
+              or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+            warn(f"the guess for {label} in {path} is not a name that speakers.txt can hold and is left out")
+        else:
+            return int(m.group(1)) + 1
+        return None
+
     try:
         with open(path) as f:
             data = json.load(f)
         found = {}
         for label, g in data["guesses"].items():
-            m = re.fullmatch(r"SPEAKER_([0-9]{1,9})", label)
-            name, score = g["name"], g["score"]
-            if not m or not isinstance(name, str) or not is_number(score):
-                warn(f"the guess for {label} in {path} is not usable and is left out")
-            elif name != name.strip() or name.startswith("=") or any(ord(c) < 32 or ord(c) == 127 for c in name):
-                warn(f"the guess for {label} in {path} is not a name that speakers.txt can hold and is left out")
-            else:
-                found[int(m.group(1)) + 1] = f"{name}\t{score:.2f}"
+            n = holds(label, g["name"], g["score"])
+            if n:
+                found[n] = f"{g['name']}\t{g['score']:.2f}"
+        for label, pair in data.get("ties", {}).items():
+            (name1, score1), (name2, score2) = pair
+            n = holds(label, name1, score1)
+            if n and holds(label, name2, score2) and n not in found:
+                found[n] = f"{name1}|{name2}\t{score1:.2f}|{score2:.2f}"
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         return None, f"cannot read {path}: {e}"
     return [f"{n}\t{found[n]}" for n in sorted(found)], None

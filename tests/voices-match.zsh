@@ -90,6 +90,27 @@ check "margin: 0.62 next to 0.56 below T gives Ann" '[[ $(who) == "SPEAKER_00=An
 mk library lib.json "Ann $OTH SPEAKER_00 0.80@0" "Ann $OTH SPEAKER_01 0.78@0"; run
 check "margin: 2 voiceprints of the same person never compete with each other" '[[ $(who) == "SPEAKER_00=Ann:0.8" ]]'
 
+# A near tie with the best at T or more is a hint: "ties" has both, the better one first, and there is no guess.
+tie() { g "d.get('ties', '-')"; }
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.58@0"; run
+check "tie: 0.62 next to 0.58 is a hint of both, best first, and no guess" \
+  '[[ $(who) == "-" && $(tie) == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Bob'"'"', 0.58]]}" ]]'
+mk library lib.json "Ann $OTH SPEAKER_00 0.58@0" "Bob $OTH SPEAKER_00 0.56@0"; run
+check "tie: the best below T is blank, with no ties key" '[[ $(who) == "-" && $(tie) == "-" ]]'
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.60@0" "Cid $OTH SPEAKER_00 0.58@0"; run
+check "tie: a 3rd person within the margin of the best makes it blank" '[[ $(who) == "-" && $(tie) == "-" ]]'
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.58@0" "Cid $OTH SPEAKER_00 0.56@0"; run
+check "tie: a 3rd person outside the margin of the best leaves the hint of 2" '[[ $(tie) == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Bob'"'"', 0.58]]}" ]]'
+mk library lib.json "Ann $OTH SPEAKER_00 0.80@0" "Bob $OTH SPEAKER_00 0.74@0"; run
+check "tie: 0.06 apart is a guess, with no ties key" '[[ $(who) == "SPEAKER_00=Ann:0.8" && $(tie) == "-" ]]'
+mk speakers vp.json $REC "SPEAKER_00 30 0:1" "SPEAKER_01 30 1:1"
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.58@0" "Cid $OTH SPEAKER_01 0.9@1"; run
+check "tie: a hint is only about the speaker that is tied, the other still gets its guess" '[[ $(who) == "SPEAKER_01=Cid:0.9" && $(tie) == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Bob'"'"', 0.58]]}" ]]'
+mk speakers vp.json $REC "SPEAKER_00 30 0:1" "SPEAKER_01 30 1:1"
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Ann $OTH SPEAKER_01 0.9@1" "Bob $OTH SPEAKER_00 0.58@0"; run
+check "tie: a tied speaker takes no name, so Ann in its hint is free for the speaker that matches her" \
+  '[[ $(who) == "SPEAKER_01=Ann:0.9" && $(tie) == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Bob'"'"', 0.58]]}" ]]'
+
 # Each person at most once per recording, from the highest score down.
 mk speakers vp.json $REC "SPEAKER_00 30 0:1" "SPEAKER_01 30 0:1 1:1"
 mk library lib.json "Ann $OTH SPEAKER_00 0:1 1:0.3" "Bob $OTH SPEAKER_00 1:1"; run
