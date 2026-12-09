@@ -154,8 +154,9 @@ def decide(speakers, people, recording):
     recording: id of the recording being matched; its own voiceprints in the library are ignored.
 
     A speaker with at least S seconds scores each person as the highest cosine between its
-    vector and any of the person's voiceprints. Candidates score at least T. A speaker whose 2
-    best candidates are within MARGIN of each other gets no guess. The names are then given
+    vector and any of the person's voiceprints. A speaker whose 2 best people are within MARGIN
+    of each other gets no guess, even when the 2nd is below T. Candidates score at least T.
+    The names are then given
     from the highest score down, each person at most once, each speaker at most once.
     """
     pairs = []   # (score, label, name) of every candidate of a speaker that passed the margin rule
@@ -165,12 +166,14 @@ def decide(speakers, people, recording):
         scores = []
         for name, prints in people.items():
             own = [cosine(vector, v) for source, v in prints if source != recording]
-            if own and max(own) >= T:
+            if own:
                 scores.append((max(own), name))
         scores.sort(key=lambda sn: (-sn[0], sn[1]))
+        # The margin counts every person, also one below T: a guess at 0.62 next to someone
+        # at 0.58 is a coin toss, and a blank line costs less than a wrong name.
         if len(scores) > 1 and round(scores[0][0] - scores[1][0], 4) <= MARGIN:
             continue
-        pairs += [(score, label, name) for score, name in scores]
+        pairs += [(score, label, name) for score, name in scores if score >= T]
     guesses = {}
     taken = set()
     for score, label, name in sorted(pairs, key=lambda p: (-p[0], p[1], p[2])):

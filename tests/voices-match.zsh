@@ -84,7 +84,9 @@ check "margin: 0.04 apart gives no guess" '(( rc == 0 )) && [[ $(who) == "-" ]]'
 mk library lib.json "Ann $OTH SPEAKER_00 0.80@0" "Bob $OTH SPEAKER_00 0.74@0"; run
 check "margin: 0.06 apart gives the higher one" '[[ $(who) == "SPEAKER_00=Ann:0.8" ]]'
 mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.58@0"; run
-check "margin: only candidates at T or above count, a 2nd person at 0.58 does not block" '[[ $(who) == "SPEAKER_00=Ann:0.62" ]]'
+check "margin: a 2nd person below T still counts, 0.62 next to 0.58 gives no guess" '(( rc == 0 )) && [[ $(who) == "-" ]]'
+mk library lib.json "Ann $OTH SPEAKER_00 0.62@0" "Bob $OTH SPEAKER_00 0.56@0"; run
+check "margin: 0.62 next to 0.56 below T gives Ann" '[[ $(who) == "SPEAKER_00=Ann:0.62" ]]'
 mk library lib.json "Ann $OTH SPEAKER_00 0.80@0" "Ann $OTH SPEAKER_01 0.78@0"; run
 check "margin: 2 voiceprints of the same person never compete with each other" '[[ $(who) == "SPEAKER_00=Ann:0.8" ]]'
 
