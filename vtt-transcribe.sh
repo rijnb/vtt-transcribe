@@ -487,8 +487,8 @@ plan_clips() {
       cur = ""
     }
     $0 ~ timing { s = secs($1); e = secs($3); want = 1; next }
-    # The first label on a text line of the cue counts, as for --speakers merge;
-    # a cue without one ends the turn.
+    # Only the first label of a cue counts for the clips, and a cue without one ends the turn.
+    # --speakers merge differs: it renames the label on every line and counts them all.
     want && match($0, /^\[SPEAKER_[0-9]+\]: /) {
       want = 0
       l = substr($0, 10, RLENGTH - 12) + 1
