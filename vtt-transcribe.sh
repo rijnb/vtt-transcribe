@@ -138,7 +138,8 @@
 #                            warns that nothing was learned. An XDG_CONFIG_HOME counts only as
 #                            an absolute path.
 #                            A symlinked voices.json is used where it points; a broken link is
-#                            a library that cannot be used.
+#                            a library that cannot be used. The mode 700 is then that of the
+#                            directory that holds the link, not of the one it points into.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,

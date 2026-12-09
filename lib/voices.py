@@ -56,7 +56,8 @@
 # voiceprint that no name keeps "Removed from the library: speaker 2 (Bob)". The library is
 # written atomically, mode 600 in a directory of mode 700, under an exclusive lock on
 # LIBRARY.lock, and only when it changes.
-# A LIBRARY that is a symlink is written where it points, with the lock next to that file.
+# A LIBRARY that is a symlink is written where it points, with the lock next to that file; the
+# mode 700 is then that of the directory that holds the link, not of the one it points into.
 # It exits 1, prints "nothing learned: <why>" on stderr and leaves the library as it was when
 # VOICEPRINTS or the library cannot be used. A person or voiceprint in the library that it
 # cannot read is kept as it is.
@@ -147,22 +148,35 @@ def sha256_of(path):
 
 
 def write_json(path, obj):
-    """Write obj to path atomically, mode 600. Returns None, or the reason it failed."""
+    """Write obj to path atomically, mode 600. Returns None, or the reason it failed.
+
+    The temporary file path.tmp is made new: a stale one, such as a link that a killed run or
+    someone else left there, is removed first, and the open refuses to follow or reuse any file.
+    """
     tmp = path + ".tmp"
+    made = False
     try:
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        made = True
+        with os.fdopen(fd, "w") as f:
             json.dump(obj, f, allow_nan=False)
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        made = False
     except (OSError, ValueError) as e:   # ValueError: a NaN or Infinity, which JSON cannot hold
         return f"cannot write {path}: {e}"
     finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if made:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     return None
 
 
@@ -551,7 +565,9 @@ def update_library(library_path, change):
     directory neither. Else it runs under an exclusive lock on LIBRARY.lock, held from the read to
     the rename, so 2 changes at once cannot lose each other's. The library is written atomically,
     mode 600 in a directory of mode 700, and only when it changes. A LIBRARY that is a symlink is
-    written where it points, with the lock next to that file.
+    written where it points, with the lock next to that file. The mode 700 is then that of the
+    directory that holds the link: the directory it points into is the user's choice, and stays
+    as it is.
     """
     if broken_symlink(library_path):
         return None, f"cannot use the voice library {library_path}: broken symlink"

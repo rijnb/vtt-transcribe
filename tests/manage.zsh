@@ -163,13 +163,27 @@ for bad in '{not json' '{"version": 1}'; do
   done
 done
 
+# The temporary file is made new: a stale one, or a link that someone left in its place, is
+# removed first, and what the link points to stays as it was.
+setup x1; print -r -- stale > $LIBF.tmp; chmod 644 $LIBF.tmp
+go --voices rename Ann Annie
+check "a stale voices.json.tmp: rename succeeds, the library mode 600, no temporary file left" \
+  '(( rc == 0 )) && [[ $(who) == "Joanne:Joanne1 Annie:Ann1,Ann2 Anna:Anna1 Bob:Bob1,Bob2,Bob3" && $(/usr/bin/stat -f %Lp $LIBF) == 600 && ! -e $LIBF.tmp ]]'
+print -r -- victim > victim; chmod 644 victim; ln -s $PWD/victim $LIBF.tmp
+go --voices rename Annie Ann
+check "voices.json.tmp a symlink: rename succeeds, the file it points to unchanged, the link gone" \
+  '(( rc == 0 )) && [[ $(who) == "Joanne:Joanne1 Ann:Ann1,Ann2 Anna:Anna1 Bob:Bob1,Bob2,Bob3" && $(<victim) == victim && $(/usr/bin/stat -f %Lp victim) == 644 && ! -L $LIBF.tmp && ! -e $LIBF.tmp ]]'
+
 # A symlinked library: changed where it points, the link stays a link.
 fresh y1; rm -rf $XDG_CONFIG_HOME; mkdir -p ${LIBF:h}
 mklib $PWD/elsewhere/voices.json Ann=2026-12-01 Bob=2026-12-02; ln -s $PWD/elsewhere/voices.json $LIBF
+chmod 755 elsewhere
 go --voices rename Ann Annie
 check "a symlinked library: the file it points to is renamed in, the link stays, the lock is next to that file" \
   '(( rc == 0 )) && [[ -L $LIBF && $(who elsewhere/voices.json) == "Annie:Ann1 Bob:Bob1" ]] &&
    [[ $(ls -A elsewhere) == $(print -l voices.json voices.json.lock) && $(ls -A ${LIBF:h}) == voices.json ]]'
+check "a symlinked library: the directory that holds the link is mode 700, the one it points into keeps its mode" \
+  '[[ $(/usr/bin/stat -f %Lp ${LIBF:h}) == 700 && $(/usr/bin/stat -f %Lp elsewhere) == 755 ]]'
 rm elsewhere/voices.json
 go --voices trim
 check "a broken symlink: rc 1, nothing written, the link as it was" \
