@@ -24,3 +24,17 @@ for doc in help README; do
   check "$doc folder example, audio deleted: both merged" \
     '[[ $(print -l $ex | wc -l) -eq 1 && $(print -l $mg | wc -l) -eq 1 ]] && (( rc == 0 )) && grep -q "^\[Ann a\]" a.mp3.vtt && grep -q "^\[Ann b\]" b.mp3.vtt'
 done
+
+# The unknown words are written 3 times: UNKNOWN_WORDS in the script, the help and the README.
+# Each list must hold exactly the words of the code.
+code=(${(o)=${${${(f)"$(awk '/^typeset -a UNKNOWN_WORDS=\(/ { f = 1 } f { print } f && /\)$/ { exit }' $T)"}#typeset -a UNKNOWN_WORDS=\(}%\)}})
+listed() {   # the words after "any case: " up to ", each ", from the text on stdin
+  local text="${(j: :)${(f)"$(cat)"}}"
+  text=${text//[[:space:]]##/ }
+  text=${${text#*any case: }%%, each *}
+  text=${${${text//\`/}//the Dutch /}// and /,}
+  print -rl -- ${(o)${(s:,:)text// /}}
+}
+check "the code lists 16 unknown words (found: ${#code})" '(( ${#code} == 16 ))'
+check "the help lists exactly the unknown words of the code" '[[ "$(print -rl -- $code)" == "$($T -h | listed)" ]]'
+check "the README lists exactly the unknown words of the code" '[[ "$(print -rl -- $code)" == "$(listed < $ROOT/README.md)" ]]'
