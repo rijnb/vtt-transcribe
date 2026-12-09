@@ -4,6 +4,7 @@
 #
 # Usage: vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
 #        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
+#        vtt-transcribe.sh --set-date WHEN -i FILE...
 #
 # The options and -i FILE... can come in any order.
 #
@@ -25,6 +26,20 @@
 #                  relative with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD"; a day the
 #                  calendar does not have, such as 2024-02-30, is an error.
+#   --set-date WHEN
+#                  no transcription: move every cue of a VTT that is already written by the
+#                  same amount, so that the first cue is at WHEN. It is for a VTT whose -d was
+#                  wrong or left out. WHEN is "[YYYY-MM-DD] HH:MM:SS" or relative (the first cue
+#                  at 00:00:00.000); auto is an error. WHEN is the time of the first cue, which
+#                  is the first speech, and usually a few seconds after the recording starts,
+#                  not the start of the recording. FILE is the audio file, which may be gone
+#                  by now, the .vtt itself, or its .speakers directory. The VTT may be gone too.
+#                  A date goes into the header line as "WEBVTT - YYYY-MM-DD", relative makes it
+#                  "WEBVTT", and a WHEN without a date keeps it. original.vtt in the .speakers
+#                  directory moves along, so a later merge keeps the new times. Hours go on past
+#                  24. A cue that would start before 00:00:00.000 is an error, and nothing is
+#                  written. It needs no whisperx, ffmpeg or HF_TOKEN and takes no transcription
+#                  options, and it excludes -s and -d.
 #   --verbose      show WhisperX's own output instead of the progress lines
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
 #                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
@@ -114,11 +129,11 @@
 # default), also abbreviated, and so are --version and --python-version (-V, -P), which would
 # print WhisperX's version and no transcript: run whisperx --version for that. The options of
 # this script take their value as the next argument, so --date=WHEN, -d=WHEN and -dWHEN are
-# errors, as is a bare --, and they are not abbreviated: --verb and --speak are errors, too.
+# errors (so is --set-date=WHEN), as is a bare --, and they are not abbreviated: --verb and --speak are errors, too.
 # Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
 # whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
 # is missing, the script lists all that are, with how to install each, and exits 1 before
-# it does anything. A merge needs none of them. The script also needs the lib/ directory next
+# it does anything. A merge or --set-date needs none of them. The script also needs the lib/ directory next
 # to it, from the repository (clone it and link the script into a directory on your PATH).
 #
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
@@ -154,10 +169,13 @@ if (( $# == 0 )) || (( ${argv[(I)(-h|--help)]} )); then
   exit 0
 fi
 
-# MODE is what the run does: transcribe, or with --speakers extract, merge or merge-keep.
+# MODE is what the run does: transcribe, or with --speakers extract, merge or merge-keep, or
+# with --set-date set-date.
 MODE=transcribe
+transcribes() { [[ $MODE == (transcribe|extract) ]]; }
 set_mode() {
   local new
+  [[ $MODE != set-date ]] || die "--speakers and --set-date exclude each other"
   case $1 in
     extract|merge) new=$1 ;;
     merge-keep-files) new=merge-keep ;;
@@ -176,7 +194,7 @@ check_reserved() {
   case $1 in
     --) die "--: put input files after -i; a name that starts with - is given as ./-name" ;;
     -v) die "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" ;;
-    --date=*|--speakers=*|--input=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
+    --date=*|--speakers=*|--input=*|--set-date=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
     -[dsi]?*) die "$1: write ${1[1,2]} ${${${1#-?}#=}:-VALUE}" ;;   # -d=relative, -drelative
     --verbose=*|--cpu=*|--gpu=*|--force=*|--no-diarize=*) die "$1: $stem takes no value" ;;
   esac
@@ -195,8 +213,10 @@ check_reserved() {
   # Any other prefix of this script's own long options would reach WhisperX, which reads it as
   # one of its own: --speak is its --speaker_embeddings, and the others fail there. A prefix that
   # WhisperX finds ambiguous is also refused. No exact WhisperX option is a prefix of ours.
+  # --se stays WhisperX's --segment_resolution; --set-date is refused from --set.
   if (( ${#stem} >= 4 )) && [[ $stem == --* ]]; then
-    for name in --input --speakers --date --force --no-diarize --cpu --gpu --help; do
+    for name in --input --speakers --date --force --no-diarize --cpu --gpu --help --set-date; do
+      [[ $name == --set-date ]] && (( ${#stem} < 5 )) && continue
       [[ $stem == $name ]] || [[ $name != $stem* ]] || die "$stem: write $name"
     done
   fi
@@ -230,6 +250,7 @@ FORCE=0
 DIARIZE=1
 VERBOSE=0
 WHEN=                # --date, empty if not given, which means auto
+SET_WHEN=            # --set-date
 while (( $# )); do
   case $1 in
     -i|--input)
@@ -244,6 +265,13 @@ while (( $# )); do
     -s|--speakers)
       (( $# > 1 )) || die "$1 needs a value"
       set_mode "$2"
+      OPTS+=("$2"); shift ;;
+    --set-date)
+      (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"
+      [[ $MODE != set-date ]] || die "--set-date is given twice"
+      [[ $MODE == transcribe ]] || die "--speakers and --set-date exclude each other"
+      MODE=set-date
+      SET_WHEN=$2
       OPTS+=("$2"); shift ;;
     -d|--date)
       (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"
@@ -270,9 +298,12 @@ done
 FILE=$FILES[1]
 RESULT="${FILE:t}.vtt"
 [[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers extract needs speaker separation, not --no-diarize"
-[[ $MODE == merge* ]] && (( ${#TRANSCRIBE_OPTS} )) && die "a merge does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
-# A merge needs only the VTT, so its audio file may be gone.
-if [[ $MODE != merge* ]]; then
+if ! transcribes && (( ${#TRANSCRIBE_OPTS} )); then
+  what=merge; [[ $MODE == set-date ]] && what="--set-date run"
+  die "a $what does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
+fi
+# A merge or --set-date needs only the VTT, so its audio file may be gone.
+if transcribes; then
   for f in "${FILES[@]}"; do
     [[ -f $f ]] || die "no such file: $f (try --help)"
     (( ! FORCE )) || continue
@@ -288,17 +319,19 @@ fi
 
 START_DATE=""
 START_SECS=""
-set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"
+set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"; $2 is the option it came from
+  local opt=${2:---date} alts=", auto, relative or none"
+  [[ $opt != --set-date ]] || alts=" or relative"
   [[ $1 =~ '^(([0-9]{4}-[0-9]{2}-[0-9]{2}) )?([0-9]{2}):([0-9]{2}):([0-9]{2})$' ]] &&
     (( match[3] < 24 && match[4] < 60 && match[5] < 60 )) ||
-    die "--date wants \"[YYYY-MM-DD] HH:MM:SS\", auto, relative or none, not: $1"
+    die "$opt wants \"[YYYY-MM-DD] HH:MM:SS\"$alts, not: $1"
   START_DATE=$match[2]
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
   [[ -n $START_DATE ]] || return 0
   # mktime moves a day that does not exist, such as 2024-02-30, into the next month.
   local secs day
   TZ=UTC strftime -r -s secs '%Y-%m-%d' $START_DATE 2>/dev/null && TZ=UTC strftime -s day '%Y-%m-%d' $secs
-  [[ $day == $START_DATE ]] || die "--date: $START_DATE is not a day in the calendar"
+  [[ $day == $START_DATE ]] || die "$opt: $START_DATE is not a day in the calendar"
 }
 # Sets REPLY to the local time FILE's recording started, "YYYY-MM-DD HH:MM:SS", or fails.
 # First the creation_time tag (UTC) of an m4a, mp4 or mov file, which a copy keeps. Else the
@@ -321,7 +354,13 @@ recording_start() {
   fi
   strftime -s REPLY '%F %T' $secs
 }
-if [[ $MODE != merge* ]]; then
+if [[ $MODE == set-date ]]; then
+  case $SET_WHEN in
+    relative) START_SECS=0 ;;
+    auto) die "--set-date: auto is the start of the recording, and WHEN is the time of the first cue; give \"[YYYY-MM-DD] HH:MM:SS\" or relative" ;;
+    *) set_start "$SET_WHEN" --set-date ;;
+  esac
+elif transcribes; then
   case ${WHEN:-auto} in
     relative|none) ;;
     # A batch has this done in the run of each file.
@@ -345,7 +384,7 @@ fi
 PY=""
 (( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
 unset VTT_TRANSCRIBE_PY
-if [[ $MODE != merge* ]]; then
+if transcribes; then
   if (( DIARIZE )); then
     # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
     MODEL=pyannote/speaker-diarization-community-1
@@ -452,9 +491,14 @@ WATCHER=""   # ends this run when the batch run that started it has gone
 WORK=""
 KEEP_WORK=0
 VTT=""       # WhisperX's transcript in $WORK
-TMPVTT=""
+TMPFILES=()  # temporary files next to their targets, removed unless they were moved
 DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
+# Sets REPLY to a new temporary file in the directory of $1, so the final mv is a rename.
+tmp_next_to() {
+  REPLY=$(mktemp "${1:h}/.${1:t}.XXXXXX") || return 1
+  TMPFILES+=("$REPLY")
+}
 cleanup() {
   setopt local_options no_err_return
   trap '' INT TERM PIPE   # a second Ctrl-C, or a reader that has gone, must not cut it short
@@ -462,7 +506,7 @@ cleanup() {
   if [[ -n $JOB ]]; then kill $JOB 2>/dev/null; wait $JOB 2>/dev/null; fi
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
   if [[ -n $WATCHER ]]; then kill $WATCHER 2>/dev/null; wait $WATCHER 2>/dev/null; fi
-  if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
+  if (( ${#TMPFILES} )); then rm -f "${TMPFILES[@]}"; fi
   if (( CLAIMED )); then rm -rf "$DIR"; fi
   if [[ -n $WORK ]]; then
     if (( ! KEEP_WORK )); then rm -rf "$WORK"
@@ -480,7 +524,7 @@ trap 'trap "" PIPE; exit 141' PIPE
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
 if (( ${#FILES} > 1 )); then
-  if [[ $MODE != merge* ]]; then
+  if transcribes; then
     typeset -A seen   # file name in lower case, as APFS ignores case -> the FILE with that name
     for f in "${FILES[@]}"; do
       [[ -z ${seen[${(L)f:t}]} ]] || die "${seen[${(L)f:t}]} and $f would both write ./${f:t}.vtt"
@@ -637,19 +681,27 @@ check_ref() {
   die "$dir/speakers.txt: \"$1\" is not =N or =N?; for the same person as speaker $digits, type =$digits, or =$digits? if unsure"
 }
 
+# Sets REPLY to the VTT that FILE stands for: the VTT itself, its .speakers directory (with a /
+# after it from tab completion), or the audio file, whose VTT is in the current directory. The
+# files need not exist. The .speakers directory is then "$REPLY.speakers".
+vtt_of_file() {
+  setopt local_options extended_glob
+  REPLY=${${FILE%%/##}%.speakers}
+  if [[ $REPLY != *.vtt ]]; then REPLY=./${REPLY:t}.vtt; fi
+}
+
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
 # copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
 # name leaves its label in the VTT and counts as done. "=N" is the name of speaker N, and
 # "=N?" is that name with a ? when it is a real one.
 merge_speakers() {
   setopt local_options extended_glob
-  local vtt dir src line name n verb t
+  local vtt dir src line name n verb t tmp
   integer named=0 total=0 unknown=0 uncertain=0 nlabels ref_uncertain
   local -a chain counts read_unknown noname noline
   local -A names labeled
-  # FILE can be the .speakers directory too, with a / after it from tab completion.
-  vtt=${${FILE%%/##}%.speakers}
-  if [[ $vtt != *.vtt ]]; then vtt=./${vtt:t}.vtt; fi
+  vtt_of_file
+  vtt=$REPLY
   dir="$vtt.speakers"
   # A full merge deletes the directory; labels of unknown speakers stay in the VTT. Labels
   # without a directory can also mean the VTT was never extracted, so say only what is known.
@@ -728,8 +780,9 @@ merge_speakers() {
   # Before the VTT is written: a real name read as unknown shows here.
   (( ${#read_unknown} )) && print -r -- "Read as unknown: ${(j:, :)read_unknown}"
   # Same directory as the VTT, so the final mv is a rename.
-  TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
-  chmod $(/usr/bin/stat -f %Lp "$vtt" 2>/dev/null || /usr/bin/stat -f %Lp "$src") "$TMPVTT"
+  tmp_next_to "$vtt" || die "cannot write next to $vtt"
+  tmp=$REPLY
+  chmod $(/usr/bin/stat -f %Lp "$vtt" 2>/dev/null || /usr/bin/stat -f %Lp "$src") "$tmp"
   awk -v map="$WORK/names" '
     BEGIN {
       while ((getline line < map) > 0) {
@@ -741,9 +794,9 @@ merge_speakers() {
       n = substr($0, 10, RLENGTH - 12) + 1
       if (n in name) $0 = "[" name[n] "]: " substr($0, RLENGTH + 1)
     }
-    { print }' "$src" > "$TMPVTT" || die "could not rewrite $vtt"
-  mv -f "$TMPVTT" "$vtt"
-  TMPVTT=""
+    { print }' "$src" > "$tmp" || die "could not rewrite $vtt"
+  mv -f "$tmp" "$vtt"
+  TMPFILES=()
   (( uncertain )) && counts+=("$uncertain uncertain")
   (( unknown )) && counts+=("$unknown unknown")
   print -r -- "Wrote: $vtt with $named of $total speakers named${${(j:, :)counts}:+, ${(j:, :)counts}}"
@@ -765,8 +818,73 @@ merge_speakers() {
   fi
 }
 
+# The time functions of awk: milliseconds of a [HH:]MM:SS.mmm time, and a time shifted by D ms.
+# A shift to before 00:00:00.000 sets bad.
+AWK_TIME='
+  function ms(t,   n, p) {
+    n = split(t, p, /[:.]/)
+    return ((n == 4 ? p[1] * 60 : 0) + p[n-2]) * 60000 + p[n-1] * 1000 + p[n]
+  }
+  function clock(t, d,   v) {
+    v = ms(t) + d
+    if (v < 0) { bad = 1; return t }
+    return sprintf("%02d:%02d:%02d.%03d", int(v / 3600000), int(v / 60000) % 60, int(v / 1000) % 60, v % 1000)
+  }'
+
+# Writes $1 with every timing line moved by $2 ms (none if empty) and the first line set to $3
+# (kept if empty). WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
+# The cue settings after the times stay as they are. Fails when a cue would start before 0.
+shift_times() {
+  awk -v delta="$2" -v header="$3" -v timing="$TIMING" "$AWK_TIME"'
+    NR == 1 && header != "" { $0 = header }
+    delta != "" && $0 ~ timing {
+      rest = $0
+      sub(/^[0-9:.]+ --> [0-9:.]+/, "", rest)
+      $0 = clock($1, delta) " --> " clock($3, delta) rest
+    }
+    { print }
+    END { exit bad }' "$1"
+}
+
+# Moves every cue of the VTT, and of original.vtt next to it, by the same amount, so that the
+# first cue is at START_DATE START_SECS. Nothing is written unless every file can be.
+set_date() {
+  local vtt dir header="" first when t tmp
+  integer i
+  local -a targets tmps
+  vtt_of_file
+  vtt=$REPLY
+  dir=$vtt.speakers
+  # The VTT may be gone: original.vtt then has the first cue.
+  [[ -f $vtt ]] && targets+=("$vtt")
+  [[ -f $dir/original.vtt ]] && targets+=("$dir/original.vtt")
+  (( ${#targets} )) || die "no such file: $vtt"
+  first=$(awk -v timing="$TIMING" "$AWK_TIME"'$0 ~ timing { printf "%d", ms($1); exit }' "$targets[1]")
+  [[ -n $first ]] || die "no cues in $targets[1]"
+  if [[ $SET_WHEN == relative ]]; then header=WEBVTT
+  elif [[ -n $START_DATE ]]; then header="WEBVTT - $START_DATE"
+  fi
+  for t in "${targets[@]}"; do
+    tmp_next_to "$t" || die "cannot write next to $t"
+    tmps+=("$REPLY")
+    chmod $(/usr/bin/stat -f %Lp "$t") "$REPLY"
+    shift_times "$t" $(( START_SECS * 1000 - first )) "$header" > "$REPLY" ||
+      die "$t: the cues would start before 00:00:00.000; nothing was written"
+  done
+  for (( i = 1; i <= ${#targets}; i++ )); do
+    mv -f "$tmps[i]" "$targets[i]" || die "could not write $targets[i]"
+    print -r -- "Wrote: $targets[i]"
+  done
+  TMPFILES=()
+  printf -v when '%02d:%02d:%02d.000' $(( START_SECS / 3600 )) $(( START_SECS / 60 % 60 )) $(( START_SECS % 60 ))
+  print -r -- "The first cue is now at ${START_DATE:+$START_DATE }$when"
+}
+
 if [[ $MODE == merge* ]]; then
   merge_speakers
+  exit 0
+elif [[ $MODE == set-date ]]; then
+  set_date
   exit 0
 fi
 
@@ -936,21 +1054,13 @@ fi
 VTT=$VTTS[1]   # relative cue times, which the clips are cut at
 
 # A temporary file in the current directory makes the final mv a rename.
-TMPVTT=$(mktemp "./.$RESULT.XXXXXX") || die "cannot write in the current directory"
-chmod $(/usr/bin/stat -f %Lp "$VTT") "$TMPVTT"
-# WhisperX writes [HH:]MM:SS.mmm; past midnight the hours go on as 24, 25, ...
+tmp_next_to "./$RESULT" || die "cannot write in the current directory"
+chmod $(/usr/bin/stat -f %Lp "$VTT") "$REPLY"
 # Without --date this copies the VTT as it is.
-awk -v off="$START_SECS" -v date="$START_DATE" -v timing="$TIMING" '
-  function clock(t,   n, p, s) {
-    n = split(t, p, /[:.]/)
-    s = (n == 4 ? p[1] * 3600 : 0) + p[n-2] * 60 + p[n-1] + off
-    return sprintf("%02d:%02d:%02d.%s", int(s / 3600), int(s / 60) % 60, s % 60, p[n])
-  }
-  NR == 1 && date != "" { $0 = "WEBVTT - " date }
-  off != "" && $0 ~ timing { $1 = clock($1); $3 = clock($3) }
-  { print }' "$VTT" > "$TMPVTT" || die "could not write ./$RESULT"
-mv -f "$TMPVTT" "./$RESULT" || die "could not write ./$RESULT"
-TMPVTT=""
+shift_times "$VTT" "${START_SECS:+$(( START_SECS * 1000 ))}" "${START_DATE:+WEBVTT - $START_DATE}" > "$REPLY" ||
+  die "could not write ./$RESULT"
+mv -f "$REPLY" "./$RESULT" || die "could not write ./$RESULT"
+TMPFILES=()
 KEEP_WORK=0
 # The earlier names were for the transcript just replaced, so they go now, even if cutting the clips fails.
 if (( FORCE )); then
