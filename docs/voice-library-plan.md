@@ -36,7 +36,7 @@ According to the pyannote code that WhisperX uses, which was read but not tested
 
 ### The library
 
-The library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`. A person has a name and a list of voiceprints. Each voiceprint records its source, so that learning can be repeated without duplicates:
+The library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`. An `XDG_CONFIG_HOME` that is not an absolute path counts as unset, as the XDG spec says. A person has a name and a list of voiceprints. Each voiceprint records its source, so that learning can be repeated without duplicates:
 
 ```json
 {

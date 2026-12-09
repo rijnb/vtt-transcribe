@@ -266,6 +266,11 @@ print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
 env -u XDG_CONFIG_HOME HOME=$PWD/home $T -s merge -i a.mp3 </dev/null >out 2>err; rc=$?
 check "no XDG_CONFIG_HOME: learned into \$HOME/.config/vtt-transcribe/voices.json" \
   '(( rc == 0 )) && [[ $("$PYX" $W/q.py home/.config/vtt-transcribe/voices.json $(rec) who) == "Ann:SPEAKER_00 Bob:SPEAKER_01" ]]'
+fresh h2; start
+print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
+XDG_CONFIG_HOME=rel HOME=$PWD/home $T -s merge -i a.mp3 </dev/null >out 2>err; rc=$?
+check "a relative XDG_CONFIG_HOME counts as unset: learned into \$HOME/.config, nothing in the current directory" \
+  '(( rc == 0 )) && [[ ! -e rel && -f home/.config/vtt-transcribe/voices.json ]]'
 
 # A batch merge learns each recording.
 fresh m1; rm -rf $XDG_CONFIG_HOME; print -r -- a > a.mp3; print -r -- b > b.mp3

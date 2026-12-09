@@ -165,7 +165,7 @@ A merge takes no transcription options, so `-d`, `--verbose`, `--cpu`, `--gpu`, 
 
 ### The voice library
 
-Each merge learns the voices it names, so that a later extract can fill in the names. The voice library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`. After it writes the VTT, the merge prints what it learned:
+Each merge learns the voices it names, so that a later extract can fill in the names. The voice library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`. An `XDG_CONFIG_HOME` that is not an absolute path counts as unset. After it writes the VTT, the merge prints what it learned:
 
 ```
 Learned: 2 voices (Anna, Pieter)

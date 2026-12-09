@@ -126,7 +126,7 @@
 #                            SHA-256 of each audio file, no file names; to undo all learning,
 #                            delete voices.json. Learning needs WhisperX: without it, or with
 #                            a library it cannot read, the merge works and warns that nothing
-#                            was learned.
+#                            was learned. An XDG_CONFIG_HOME counts only as an absolute path.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -184,7 +184,9 @@ setopt err_return pipe_fail
 
 SCRIPT=${0:A}   # inside a function $0 is the function name
 LIB=${SCRIPT:h}/lib   # the Python files; ${0:A} resolves a symlink, so a link on PATH finds them
-LIBRARY=${XDG_CONFIG_HOME:-$HOME/.config}/vtt-transcribe/voices.json   # the voice library
+# The voice library. An XDG_CONFIG_HOME that is not an absolute path counts as unset, as the XDG
+# spec says, so a relative one cannot put the library in the directory the script runs in.
+LIBRARY=${${(M)XDG_CONFIG_HOME:#/*}:-$HOME/.config}/vtt-transcribe/voices.json
 
 # The help is the comment above, with the name the script has.
 usage() {
