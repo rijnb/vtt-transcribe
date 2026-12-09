@@ -2,7 +2,7 @@
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
 # macOS only.
 #
-# Usage: vtt-transcribe.sh [options] -i FILE... [whisperx args...]
+# Usage: vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx args...]
 #        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 #
 # The options and -i FILE... can come in any order.

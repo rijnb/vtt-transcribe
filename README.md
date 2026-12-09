@@ -47,7 +47,7 @@ chmod +x ~/bin/vtt-transcribe.sh
 ## Usage
 
 ```
-vtt-transcribe.sh [options] -i FILE... [whisperx options...]
+vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
 vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 ```
 
