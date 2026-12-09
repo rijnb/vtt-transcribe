@@ -62,8 +62,9 @@
 #                            1 while a speaker has an empty name. A merge overwrites the
 #                            VTT, so edit it by hand only once naming is done. Once every
 #                            speaker has a name or an unknown name, the .speakers
-#                            directory is deleted; a merge after that says the VTT is
-#                            already merged and exits 0.
+#                            directory is deleted; a merge after that exits 0 and says
+#                            there is nothing to merge, or that the VTT is already merged
+#                            when no label is left.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -508,12 +509,13 @@ merge_speakers() {
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
   [[ -f $vtt ]] || die "no such file: $vtt"
-  # A full merge deletes the directory; labels of unknown speakers stay in the VTT.
+  # A full merge deletes the directory; labels of unknown speakers stay in the VTT. Labels
+  # without a directory can also mean the VTT was never extracted, so say only what is known.
   if [[ ! -e $dir ]]; then
     nlabels=$(awk '/^\[SPEAKER_[0-9]+\]: / { if (!($1 in seen)) k++; seen[$1] } END { print k + 0 }' "$vtt")
     if (( nlabels )); then
       (( nlabels == 1 )) && verb="speaker has" || verb="speakers have"
-      print -r -- "$vtt is already merged, $nlabels $verb no name"
+      print -r -- "nothing to merge: there is no $dir; $nlabels $verb no name in $vtt"
     else
       print -r -- "$vtt is already merged"
     fi

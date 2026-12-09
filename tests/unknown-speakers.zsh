@@ -43,19 +43,25 @@ print -rl -- 'speaker 1: Ann' 'speaker 2: ?' 'speaker 3: Bob' > $S
 run
 check "1 unknown, others named: rc 0 and the speakers folder is removed" '(( rc == 0 )) && [[ ! -e $D ]] && grep -q "^Removed " out'
 
-# A 2nd merge after that: already merged, rc 0, with the count of labels left.
+# A 2nd merge after that: nothing to merge, rc 0, with the count of labels left.
 run
-check "2nd merge after a full merge with 1 unknown: rc 0, already merged, 1 speaker has no name" \
-  '(( rc == 0 )) && grep -q "already merged, 1 speaker has no name" out && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt'
+check "2nd merge after a full merge with 1 unknown: rc 0, nothing to merge, 1 speaker has no name" \
+  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 1 speaker has no name" out && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt'
 setup f2
 print -rl -- 'speaker 1: .' 'speaker 2: ?' 'speaker 3: Bob' > $S
 run; run
-check "2nd merge with 2 unknown: already merged, 2 speakers have no name" \
-  '(( rc == 0 )) && grep -q "already merged, 2 speakers have no name" out'
+check "2nd merge with 2 unknown: nothing to merge, 2 speakers have no name" \
+  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 2 speakers have no name" out'
 setup f3
 print -rl -- 'speaker 1: Ann' 'speaker 2: Cy' 'speaker 3: Bob' > $S
 run; run
 check "2nd merge with no unknown: plain already merged" '(( rc == 0 )) && grep -qx ".*already merged" out'
+# A VTT that was never extracted has labels and no folder: not "already merged".
+setup f4
+rm -rf $D
+run
+check "never extracted: rc 0, nothing to merge, and it does not claim already merged" \
+  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 3 speakers have no name" out && ! grep -q "already merged" out'
 
 # An empty name next to an unknown one: not finished.
 setup e
