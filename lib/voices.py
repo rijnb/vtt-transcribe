@@ -212,11 +212,13 @@ def decide(speakers, people, recording):
 
     A speaker with at least S seconds scores each person as the highest cosine between its
     vector and any of the person's voiceprints. A speaker whose 2 best people are within MARGIN
-    of each other gets no guess, even when the 2nd is below T. Candidates score at least T.
-    The names are then given from the highest score down, each person at most once, each speaker
-    at most once.
+    of each other gets no guess, even when the 2nd is below T. Else its best person, if that
+    scores at least T, is its candidate. The names are then given from the highest score down,
+    each person at most once. A speaker whose best person went to another speaker gets no guess,
+    not its 2nd best: 1 person split into 2 labels is common, and the 2nd best would name, and
+    the merge then teach, the wrong person.
     """
-    pairs = []   # (score, label, name) of every candidate of a speaker that passed the margin rule
+    pairs = []   # (score, label, name): the best person of each speaker that passed the margin rule
     ties = {}
     for label, (seconds, vector) in speakers.items():
         if seconds < S:
@@ -234,11 +236,12 @@ def decide(speakers, people, recording):
             if scores[0][0] >= T and not (len(scores) > 2 and round(scores[0][0] - scores[2][0], 4) <= MARGIN):
                 ties[label] = scores[:2]
             continue
-        pairs += [(score, label, name) for score, name in scores if score >= T]
+        if scores and scores[0][0] >= T:
+            pairs.append((scores[0][0], label, scores[0][1]))
     guesses = {}
     taken = set()
     for score, label, name in sorted(pairs, key=lambda p: (-p[0], p[1], p[2])):
-        if label not in guesses and name not in taken:
+        if name not in taken:
             guesses[label] = (name, score)
             taken.add(name)
     return guesses, ties

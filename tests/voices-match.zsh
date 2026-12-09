@@ -114,7 +114,7 @@ check "tie: a tied speaker takes no name, so Ann in its hint is free for the spe
 # Each person at most once per recording, from the highest score down.
 mk speakers vp.json $REC "SPEAKER_00 30 0:1" "SPEAKER_01 30 0:1 1:1"
 mk library lib.json "Ann $OTH SPEAKER_00 0:1 1:0.3" "Bob $OTH SPEAKER_00 1:1"; run
-check "greedy: 2 speakers closest to Ann, the higher gets Ann, the other its next person" '[[ $(who) == "SPEAKER_00=Ann:0.9578 SPEAKER_01=Bob:0.7071" ]]'
+check "greedy: 2 speakers closest to Ann, the higher gets Ann, the other no guess, not its next person" '[[ $(who) == "SPEAKER_00=Ann:0.9578" ]]'
 mk library lib.json "Ann $OTH SPEAKER_00 0:1 1:0.3"; run
 check "greedy: with nobody else eligible the other speaker gets none" '[[ $(who) == "SPEAKER_00=Ann:0.9578" ]]'
 mk library lib.json "Ann $OTH SPEAKER_00 0:1 1:0.3" "Bob $OTH SPEAKER_00 0:0.2153 1:1"; run
