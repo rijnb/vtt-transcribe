@@ -9,6 +9,8 @@ fresh n2s; : > a.mp3
 go -s extract -i a.mp3
 check "-s extract: VTT, clips and speakers.txt" '(( rc == 0 )) && [[ -f "a.mp3.vtt.speakers/speaker 1, clip 1.mp3" && -f a.mp3.vtt.speakers/speakers.txt && -f a.mp3.vtt.speakers/original.vtt ]]'
 check "-s extract: the next command is printed in the new form" 'grep -q "^  ${T:t} -s merge -i a.mp3" out'
+check "-s extract: it says the merge deletes the directory, speakers.txt included, not just the clips" \
+  'grep -q "deletes ./a.mp3.vtt.speakers/, speakers.txt included" out && grep -q "merge-keep-files" out && ! grep -qi "delete the clips" out'
 print -l 'speaker 1: Ann' 'speaker 2: Bob' > a.mp3.vtt.speakers/speakers.txt
 go -s merge -i a.mp3
 check "-s merge: names merged, directory deleted" '(( rc == 0 )) && grep -q "^\[Ann\]" a.mp3.vtt && [[ ! -e a.mp3.vtt.speakers ]]'

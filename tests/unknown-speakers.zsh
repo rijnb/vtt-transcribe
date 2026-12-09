@@ -23,45 +23,45 @@ for u in '?' '??' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... .... -
   guest 'Unknown 2' 'speaker 3' 'Person 4' 'GUEST 1' 'n/a' none nobody anonymous anon unk tbd someone \
   onbekend 'spreker 2' persoon niemand SPEAKER_01 speaker_17 'unknown?' 'Guest 2 ?'; do
   merge_case u 'speaker 1: Ann' "speaker 2:$u" 'speaker 3: Bob'
-  check "unknown name '$u': rc 0, label kept, folder deleted, 2 of 3 named, 1 unknown" \
-    '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "^\[Ann\]: " a.mp3.vtt && grep -q "^\[Bob\]: " a.mp3.vtt && [[ ! -e $D ]] && grep -q "2 of 3 speakers named, 1 unknown" out && grep -q "^read as unknown: speaker 2 (\"" out'
+  check "unknown name '$u': rc 0, label kept, directory deleted, 2 of 3 named, 1 unknown" \
+    '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "^\[Ann\]: " a.mp3.vtt && grep -q "^\[Bob\]: " a.mp3.vtt && [[ ! -e $D ]] && grep -q "2 of 3 speakers named, 1 unknown" out && grep -q "^Read as unknown: speaker 2 (\"" out'
 done
 
 # A name that only contains a marker word, or a digit, is a real name. Na, Gast and X are names too.
 for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' 'Ann=Bob' 'A=1' Na NA Gast 'Gast 2' X x; do
   merge_case r "speaker 1: $r" 'speaker 2: Ann' 'speaker 3: Bob'
   check "real name '$r': becomes the label, 3 of 3 named, no unknown" \
-    '(( rc == 0 )) && grep -qF "[$r]: one" a.mp3.vtt && ! grep -q SPEAKER_ a.mp3.vtt && grep -q "3 of 3 speakers named$" out && ! grep -q "read as unknown" out'
+    '(( rc == 0 )) && grep -qF "[$r]: one" a.mp3.vtt && ! grep -q SPEAKER_ a.mp3.vtt && grep -q "3 of 3 speakers named$" out && ! grep -q "Read as unknown" out'
 done
 
 # Before the VTT is written, merge says which typed names it read as unknown, as typed.
 merge_case ru 'speaker 1: Guest' 'speaker 2: Ann' 'speaker 3:   ?  '
 check "read as unknown: 1 line on stdout, with the typed text, before the result" \
-  '(( rc == 0 )) && (( $(grep -c "^read as unknown" out) == 1 )) && [[ $(head -1 out) == "read as unknown: speaker 1 (\"Guest\"), speaker 3 (\"?\")" && $(sed -n 2p out) == Wrote:* ]]'
+  '(( rc == 0 )) && (( $(grep -c "^Read as unknown" out) == 1 )) && [[ $(head -1 out) == "Read as unknown: speaker 1 (\"Guest\"), speaker 3 (\"?\")" && $(sed -n 2p out) == Wrote:* ]]'
 
-# 1 unknown among named: the folder goes, rc 0.
+# 1 unknown among named: the directory goes, rc 0.
 merge_case f 'speaker 1: Ann' 'speaker 2: ?' 'speaker 3: Bob'
-check "1 unknown, others named: rc 0 and the speakers folder is removed" '(( rc == 0 )) && [[ ! -e $D ]] && grep -q "^Removed " out'
+check "1 unknown, others named: rc 0 and the speakers directory is removed" '(( rc == 0 )) && [[ ! -e $D ]] && grep -q "^Removed: " out'
 
 # A 2nd merge after that: nothing to merge, rc 0, with the count of labels left.
 run
 check "2nd merge after a full merge with 1 unknown: rc 0, nothing to merge, 1 speaker has no name" \
-  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 1 speaker has no name" out && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt'
+  '(( rc == 0 )) && grep -q "Nothing to merge: there is no .*; 1 speaker has no name" out && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt'
 merge_case f2 'speaker 1: .' 'speaker 2: ?' 'speaker 3: Bob'; run
 check "2nd merge with 2 unknown: nothing to merge, 2 speakers have no name" \
-  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 2 speakers have no name" out'
+  '(( rc == 0 )) && grep -q "Nothing to merge: there is no .*; 2 speakers have no name" out'
 merge_case f3 'speaker 1: Ann' 'speaker 2: Cy' 'speaker 3: Bob'; run
-check "2nd merge with no unknown: plain already merged" '(( rc == 0 )) && grep -qx ".*already merged" out'
-# A VTT that was never extracted has labels and no folder: not "already merged".
+check "2nd merge with no unknown: plain already merged" '(( rc == 0 )) && grep -qx "Already merged: .*" out'
+# A VTT that was never extracted has labels and no directory: not "already merged".
 setup f4
 rm -rf $D
 run
 check "never extracted: rc 0, nothing to merge, and it does not claim already merged" \
-  '(( rc == 0 )) && grep -q "nothing to merge: there is no .*; 3 speakers have no name" out && ! grep -q "already merged" out'
+  '(( rc == 0 )) && grep -q "Nothing to merge: there is no .*; 3 speakers have no name" out && ! grep -q "already merged" out'
 
 # An empty name next to an unknown one: not finished.
 merge_case e 'speaker 1: Ann' 'speaker 2: ?' 'speaker 3:'
-check "empty + unknown: rc 1, folder kept, only the empty speaker is reported" \
+check "empty + unknown: rc 1, directory kept, only the empty speaker is reported" \
   '(( rc == 1 )) && [[ -d $D ]] && grep -q "speaker 3 has no name yet" err && ! grep -q "speaker 2" err && grep -q "1 of 3 speakers named, 1 unknown" out'
 check "empty + unknown: the unknown label stays and the empty one too" \
   'grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "^\[SPEAKER_02\]: three" a.mp3.vtt'
@@ -79,10 +79,10 @@ check "a label missing from speakers.txt still blocks the merge, and says to add
   '(( rc == 1 )) && grep -qF "speaker 3 has no line in ./a.mp3.vtt.speakers/speakers.txt; add \"speaker 3: \", type the name after the colon and merge again" err && ! grep -q "no name yet" err && [[ -d $D ]]'
 check "  and counts it among the speakers: 1 of 3 named" 'grep -q "with 1 of 3 speakers named, 1 unknown$" out'
 
-# merge-keep-files keeps the folder.
+# merge-keep-files keeps the directory.
 setup k; print -rl -- 'speaker 1: Ann' 'speaker 2: ?' 'speaker 3: Bob' > $S
 run merge-keep-files
-check "merge-keep-files with an unknown: rc 0, folder kept, label kept" \
+check "merge-keep-files with an unknown: rc 0, directory kept, label kept" \
   '(( rc == 0 )) && [[ -f $S ]] && ! grep -q "^Removed" out && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt'
 run merge-keep-files
 check "merge-keep-files again: same result, rc 0" '(( rc == 0 )) && grep -q "2 of 3 speakers named, 1 unknown" out'
@@ -130,7 +130,7 @@ check "same as an unknown: unknown too, labels kept, 1 of 3 named, 2 unknown, rc
 merge_case r8 'speaker 1: Ann?' 'speaker 2: =1' 'speaker 3: Bob'
 check "same as an uncertain: uncertain too" '(( rc == 0 )) && [[ $(grep -c "^\[Ann?\]: " a.mp3.vtt) == 2 ]] && grep -q "3 of 3 speakers named, 2 uncertain" out'
 merge_case r9 'speaker 1:' 'speaker 2: =1' 'speaker 3: Bob'
-check "same as a speaker not named yet: not named yet either, rc 1, folder kept" \
+check "same as a speaker not named yet: not named yet either, rc 1, directory kept" \
   '(( rc == 1 )) && [[ -d $D ]] && grep -q "speaker 1, speaker 2 have no name yet" err && grep -q "1 of 3 speakers named$" out'
 print -rl -- 'speaker 1: Ann' 'speaker 2: =1' 'speaker 3: Bob' > $S
 run
@@ -147,12 +147,12 @@ done
 # drop the =; a digit first reads as a mistyped =N.
 for m in '=Ann' '= Ann' '=Ann?' '=Ann Lee'; do
   merge_case m "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob'
-  check "'$m': rc 1, says it is not =N and to write a name without =, VTT untouched, folder kept" \
+  check "'$m': rc 1, says it is not =N and to write a name without =, VTT untouched, directory kept" \
     '(( rc == 1 )) && grep -qF "speakers.txt: \"$m\" is not =N; for a name, write it without =, such as Ann" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
 done
 for m in '=' '=+1' '=-1' '= ' '=3 4' '=?' '=3?4' '=3 ? ?' '=??' '=1st' '=3rd' '=1x'; do
   merge_case m "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob'
-  check "malformed '$m': rc 1, says it is not =N or =N?, VTT untouched, folder kept" \
+  check "malformed '$m': rc 1, says it is not =N or =N?, VTT untouched, directory kept" \
     '(( rc == 1 )) && grep -q "speakers.txt: \".*\" is not =N or =N?; for the same person as speaker [N0-9]*, type =[N0-9]*, or =[N0-9]*? if unsure" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
 done
 merge_case m2 'speaker 1: =3 4' 'speaker 2: Ann' 'speaker 3: Bob'
@@ -177,7 +177,7 @@ merge_case u3 'speaker 1: ?' 'speaker 2: =1?' 'speaker 3: Bob'
 check "=N? to an unknown: unknown, labels kept" \
   '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "1 of 3 speakers named, 2 unknown$" out'
 merge_case u4 'speaker 1:' 'speaker 2: =1?' 'speaker 3: Bob'
-check "=N? to a speaker not named yet: not named yet, rc 1, folder kept" \
+check "=N? to a speaker not named yet: not named yet, rc 1, directory kept" \
   '(( rc == 1 )) && [[ -d $D ]] && grep -q "speaker 1, speaker 2 have no name yet" err'
 print -rl -- 'speaker 1: Ann' 'speaker 2: =1?' 'speaker 3: Bob' > $S
 run

@@ -1,6 +1,6 @@
 # vtt-transcribe
 
-`vtt-transcribe.sh` turns an audio or video recording into a WebVTT transcript with timestamps and speaker labels. It runs [WhisperX](https://github.com/m-bain/whisperX) on macOS and shows a progress line per step. A second pass replaces the speaker labels with real names.
+`vtt-transcribe.sh` turns an audio or video recording into a WebVTT transcript with timestamps and speaker labels. It runs [WhisperX](https://github.com/m-bain/whisperX) on macOS and shows progress lines, 1 per step. A second pass replaces the speaker labels with real names.
 
 For `meeting.mp3` it writes `./meeting.mp3.vtt` in the current directory. With `-d relative` the cue times count from 00:00:
 
@@ -76,7 +76,7 @@ One file:
 vtt-transcribe.sh -i meeting.mp3
 ```
 
-A folder of files, with relative cue times instead of clock times:
+A directory of files, with relative cue times instead of clock times:
 
 ```sh
 vtt-transcribe.sh -i *.mp3 -d relative
@@ -84,7 +84,7 @@ vtt-transcribe.sh -i *.mp3 -d relative
 
 With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`. Names that differ only in case, such as `x.mp3` and `X.mp3`, count as the same, as the Mac file system ignores case.
 
-The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. A `.speakers` directory may also hold names you typed and did not merge yet, so for one the script says to run `-s merge` first. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
+The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. A `.speakers` directory may also hold names you typed and did not merge yet, so for one the script says to merge it first with `-s merge -i FILE`. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
 
 Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143. After a `kill -9`, which no script can catch, WhisperX notices within a second that the script has gone and ends too.
 
@@ -93,7 +93,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 1. Transcribe with clips:
 
    ```sh
-   vtt-transcribe.sh -i meeting.mp3 -s extract
+   vtt-transcribe.sh -s extract -i meeting.mp3
    ```
 
    The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip lasts 1 to 10 seconds. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
@@ -101,13 +101,13 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 2. Listen to the clips. Type each name after its colon in `speakers.txt`:
 
    ```
-   # Listen to the clips "speaker N, clip M.mp3" in this folder and type each
+   # Listen to the clips "speaker N, clip M.mp3" in this directory and type each
    # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
    # For a speaker you can never name, type ? (the label stays in the VTT). Words like
    # unknown, speaker, guest, a number, . or - count the same. If you are unsure of a
    # name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.
    # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
-   # Lines that start with # are comments and are ignored.
+   # Lines whose first character, after any spaces, is # are comments and are ignored.
    speaker 1: Anna
    speaker 2: Pieter
    ```
@@ -117,7 +117,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    Some names mean something special:
 
    - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon` and `niemand`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names, and so are `Na`, `Gast` and `X`.
-   - `Ann?` is a name you are unsure of. The VTT gets `[Ann?]` as typed, and the line counts as named. A word from the list above with a `?` after it, such as `unknown?`, is unknown.
+   - `Ann?` is an uncertain name. The VTT gets `[Ann?]` as typed, and the line counts as named. A word from the list above with a `?` after it, such as `unknown?`, is unknown.
    - `=3` is the same person as speaker 3, such as when 1 person was split into 2 speakers. `= 3` works too. Speaker 3 may itself be `=5`. The speaker gets what speaker 3 gets: a name, an uncertain name, unknown, or not named yet. A reference to a speaker that is not in the file, to the speaker itself, or in a circle is an error.
    - `=3?` is probably the same person as speaker 3. `=3 ?` works too. A name there becomes an uncertain name: if speaker 3 is `Ann`, this speaker gets `[Ann?]`. If speaker 3 is already `Ann?`, it stays `Ann?`, and unknown or not named yet stay as they are.
    - A name that starts with `=` must be `=N` or `=N?`. `=Ann`, `=1st`, `=` and `=1x` are errors. To use a name, write it without the `=`.
@@ -126,14 +126,14 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 3. Merge the names into the VTT:
 
    ```sh
-   vtt-transcribe.sh -i meeting.mp3 -s merge
+   vtt-transcribe.sh -s merge -i meeting.mp3
    ```
 
-Before it writes the VTT, the merge prints the names it reads as unknown, if there are any, such as `read as unknown: speaker 2 ("Guest"), speaker 4 ("?")`. The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 4 speakers named, 1 uncertain, 1 unknown`. An uncertain name counts as named. The speakers it counts are the labels in the VTT, so a line for a speaker the VTT does not have counts for nothing. If a speaker still has an empty name, or a label in the VTT has no line in `speakers.txt`, the merge then exits 1 and keeps the `.speakers` directory. For a missing line it says which line to add, such as `speaker 3: `. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that exits 0. It says the VTT is already merged, or, when unknown speakers left their labels, that there is nothing to merge and how many speakers have no name. A VTT with neither labels nor names, such as one written with `--no-diarize`, has nothing to merge either: the merge says it has no speaker labels.
+Before it writes the VTT, the merge prints the names it reads as unknown, if there are any, such as `Read as unknown: speaker 2 ("Guest"), speaker 4 ("?")`. The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 4 speakers named, 1 uncertain, 1 unknown`. An uncertain name counts as named. The speakers it counts are the labels in the VTT, so a line for a speaker the VTT does not have counts for nothing. If a speaker still has an empty name, or a label in the VTT has no line in `speakers.txt`, the merge then exits 1 and keeps the `.speakers` directory. For a missing line it says which line to add, such as `speaker 3: `. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that exits 0. It says the VTT is already merged, or, when unknown speakers left their labels, that there is nothing to merge and how many speakers have no name. A VTT with neither labels nor names, such as one written with `--no-diarize`, has nothing to merge either: the merge says it has no speaker labels.
 
 Each merge overwrites the VTT, so edit it by hand only once naming is done. The merge needs only the `.speakers` directory, as it writes the VTT from `original.vtt` in it, so you can move or delete the audio file before it, and a deleted VTT comes back. Give the merge the audio file, the VTT or the `.speakers` directory, such as `-i meeting.mp3.vtt.speakers/` from tab completion.
 
-The same steps work for a folder:
+The same steps work for a directory:
 
 ```sh
 vtt-transcribe.sh -s extract -i *.mp3

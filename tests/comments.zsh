@@ -11,7 +11,7 @@ check "extract: speakers.txt starts with the header, then 1 line per speaker" \
 check "extract: the header gives the merge command with the script's name and the input as given" \
   'grep -qxF "# Then run: ${T:t} -s merge -i a.mp3" $S'
 check "extract: the header says what a comment is, and says nothing of guesses" \
-  'grep -qF "Lines that start with # are comments" $S && ! grep -qi guess $S'
+  'grep -qF "Lines whose first character, after any spaces, is # are comments" $S && ! grep -qi guess $S'
 check "extract: the header advises ? for a speaker you can't name, not a placeholder or a blank line" \
   'grep -qF "type ? (the label stays in the VTT)" $S && ! grep -qi "blank\|placeholder" $S'
 grep '^#' $S | sed 's/^/  | /'

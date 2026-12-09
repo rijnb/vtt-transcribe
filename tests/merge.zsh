@@ -13,11 +13,11 @@ $T -i a.mp3 -s merge >o2 2>e2; rc=$?; sed 's/^/  2 out| /' o2; sed 's/^/  2 err|
 check "(b) count says 2 of 2 after naming the rest" '(( rc == 0 )) && grep -q "2 of 2" o2'
 check "(d) corrected name: Anna, not Ann; clock times kept" 'grep -q "^\[Anna\]" a.mp3.vtt && ! grep -q "^\[Ann\]" a.mp3.vtt && grep -q "^10:00:00.000 -->" a.mp3.vtt'
 $T -i a.mp3 -s merge >o3 2>e3; rc=$?; sed 's/^/  3 out| /' o3; sed 's/^/  3 err| /' e3
-check "(c) merging again after a full merge: rc=0, already merged" '(( rc == 0 )) && grep -q "already merged" o3'
+check "(c) merging again after a full merge: rc=0, already merged" '(( rc == 0 )) && grep -q "^Already merged: " o3'
 print -l 'speaker 1: Cy' 'speaker 2: Di' > b.mp3.vtt.speakers/speakers.txt
 rm b.mp3
 $T -i a.mp3 b.mp3 -s merge >o4 2>e4; rc=$?; sed 's/^/  4 out| /' o4 e4
-check "(e)+(c) folder rerun, a merged, b's audio gone: rc=0, b named" '(( rc == 0 )) && grep -q "^\[Cy\]" b.mp3.vtt'
+check "(e)+(c) directory rerun, a merged, b's audio gone: rc=0, b named" '(( rc == 0 )) && grep -q "^\[Cy\]" b.mp3.vtt'
 $T -h | grep -qi 'by hand'; check "(d) help says to edit the VTT by hand only after naming" '(( ! $? ))'
 # The VTT deleted and the .speakers directory left: the hint to merge first works, as the merge
 # writes the VTT again from original.vtt.
@@ -59,7 +59,7 @@ fresh g7nolab; : > a.mp3
 FAKE_VTT=$TESTS/fixtures/nolab.vtt $T -i a.mp3 --no-diarize -d relative </dev/null >/dev/null 2>&1
 $T -s merge -i a.mp3 >o10 2>e10; rc=$?; sed 's/^/  10 out| /' o10 e10
 check "no labels, no .speakers: nothing to merge, not already merged" \
-  '(( rc == 0 )) && grep -qx "nothing to merge: no speaker labels in ./a.mp3.vtt" o10 && ! grep -q "already merged" o10'
+  '(( rc == 0 )) && grep -qx "Nothing to merge: no speaker labels in ./a.mp3.vtt" o10 && ! grep -q "already merged" o10'
 # An editor that saves speakers.txt with a UTF-8 BOM puts it before the first line.
 fresh g7bom; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
 for first in '# a comment' 'speaker 1: Ann'; do

@@ -2,7 +2,7 @@
 # Transcribe an audio file with WhisperX into a WebVTT file with speaker labels and timestamps.
 # macOS only.
 #
-# Usage: vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx args...]
+# Usage: vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
 #        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 #
 # The options and -i FILE... can come in any order.
@@ -25,7 +25,7 @@
 #                  relative with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD"; a day the
 #                  calendar does not have, such as 2024-02-30, is an error.
-#   --verbose      show WhisperX's own output instead of a progress line
+#   --verbose      show WhisperX's own output instead of the progress lines
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
 #                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
 #                  otherwise the CPU; --gpu without a GPU is an error. They exclude each other.
@@ -51,7 +51,7 @@
 #                                       niemand, each with or without a number after it
 #                                       ("guest 2"); a number alone; a run of only ?, . or -;
 #                                       and a label such as SPEAKER_01
-#                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
+#                              Ann?     an uncertain name: the VTT gets "Ann?" as typed and the
 #                                       line counts as named
 #                              =3       the same person as speaker 3, so the same name,
 #                                       unknown, uncertain or not-named-yet; "= 3" works too
@@ -60,8 +60,8 @@
 #                                       A speaker not in the file, itself, a circle, or a
 #                                       name that starts with = and is not =N or =N? (such
 #                                       as =Ann or =1x) is an error
-#                              (empty)  not named yet: merge exits 1 and keeps the folder
-#                            Needs ffmpeg and diarization.
+#                              (empty)  not named yet: merge exits 1 and keeps the directory
+#                            Needs ffmpeg and speaker separation.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
 #                            file, which may be gone by now, the .vtt itself, or its
@@ -72,10 +72,11 @@
 #                            speakers.txt. The speakers it counts are the labels in the
 #                            VTT. A merge overwrites the VTT, so edit it by hand only once
 #                            naming is done. Once every speaker has a name or an unknown
-#                            name, the .speakers directory is deleted; a merge after that
-#                            exits 0 and says there is nothing to merge, or that the VTT
-#                            is already merged when no label is left and names are. A VTT
-#                            with neither, as from --no-diarize, has nothing to merge.
+#                            name, the .speakers directory is deleted, speakers.txt
+#                            included. A merge after that exits 0 and says there is nothing
+#                            to merge, or that the VTT is already merged when no label is
+#                            left and names are. A VTT with neither, as from --no-diarize,
+#                            has nothing to merge.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -88,10 +89,10 @@
 #
 # To put names on the speakers, transcribe with clips, listen to them, fill in
 # ./meeting.mp3.vtt.speakers/speakers.txt and merge:
-#   vtt-transcribe.sh -i meeting.mp3 -s extract
-#   vtt-transcribe.sh -i meeting.mp3 -s merge
+#   vtt-transcribe.sh -s extract -i meeting.mp3
+#   vtt-transcribe.sh -s merge -i meeting.mp3
 #
-# Or for a whole folder of recordings:
+# Or for a whole directory of recordings:
 #   vtt-transcribe.sh -s extract -i *.mp3
 #   vtt-transcribe.sh -s merge -i *.mp3.vtt
 #
@@ -198,7 +199,7 @@ check_reserved() {
     [[ $name != $stem* ]] || die "$stem is set by this script"
   done
   [[ --hf_token != $stem* ]] || die "$stem: export HF_TOKEN instead, which keeps the token out of ps"
-  [[ --diarize != $stem* ]] || die "$stem: diarization is on by default; use --no-diarize to skip it"
+  [[ --diarize != $stem* ]] || die "$stem: speaker separation is on by default; use --no-diarize to skip it"
   [[ --device != $stem* ]] || die "$stem: use --cpu or --gpu"
 }
 
@@ -411,7 +412,7 @@ except RepositoryNotFoundError: sys.exit(42)" >/dev/null 2>&1 || hf=$?
 fi
 
 JOB=""       # the background run the script waits for: WhisperX, or one file of a batch
-MONITOR=""   # the progress line
+MONITOR=""   # the progress lines
 WORK=""
 KEEP_WORK=0
 VTT=""       # WhisperX's transcript in $WORK
@@ -521,13 +522,13 @@ cut_clips() {
   [[ -n $plan ]] || return 0
   mkdir "$stage"
   print -rl -- \
-    '# Listen to the clips "speaker N, clip M.mp3" in this folder and type each' \
+    '# Listen to the clips "speaker N, clip M.mp3" in this directory and type each' \
     "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
     '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
     '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
     '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.' \
     "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
-    '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
+    '# Lines whose first character, after any spaces, is # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
     # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
     ffmpeg -nostdin -v error -ss $start -t $dur -i "$FILE" -vn -c:a libmp3lame -q:a 4 \
@@ -560,7 +561,7 @@ classify_name() {
   fi
 }
 
-# A reference to another speaker: =N, or =N? when unsure. match[1] is N, match[2] the ?s.
+# A reference to another speaker: =N, or =N? when uncertain. match[1] is N, match[2] the ?s.
 REF_RE='^=[[:space:]]*([0-9]+)([[:space:]]*\?+)?$'
 
 # Dies on a name that starts with = and is not =N or =N?, or whose N has more than 9 digits.
@@ -585,7 +586,7 @@ check_ref() {
 merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
-  integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
+  integer named=0 total=0 unknown=0 uncertain=0 nlabels ref_uncertain
   local -a chain counts read_unknown noname noline
   local -A names labeled
   # FILE can be the .speakers directory too, with a / after it from tab completion.
@@ -600,11 +601,11 @@ merge_speakers() {
     # No labels left: a name on a label, such as [Ann]: , shows a merge, as WhisperX writes none.
     if (( nlabels )); then
       (( nlabels == 1 )) && verb="speaker has" || verb="speakers have"
-      print -r -- "nothing to merge: there is no $dir; $nlabels $verb no name in $vtt"
+      print -r -- "Nothing to merge: there is no $dir; $nlabels $verb no name in $vtt"
     elif grep -q '^\[[^]]*\]: ' "$vtt"; then
-      print -r -- "$vtt is already merged"
+      print -r -- "Already merged: $vtt"
     else
-      print -r -- "nothing to merge: no speaker labels in $vtt"
+      print -r -- "Nothing to merge: no speaker labels in $vtt"
     fi
     return 0
   fi
@@ -640,10 +641,10 @@ merge_speakers() {
   for n in ${(kno)names}; do
     name=$names[$n]
     chain=($n)
-    unsure=0
+    ref_uncertain=0
     while [[ $name =~ $REF_RE ]]; do
       t=$(( 10#$match[1] ))
-      [[ -n $match[2] ]] && unsure=1
+      [[ -n $match[2] ]] && ref_uncertain=1
       (( ${+names[$t]} )) || die "$dir/speakers.txt: speaker ${chain[-1]} is the same as speaker $t, which is not in the file"
       if (( ${chain[(Ie)$t]} )); then
         (( t == chain[-1] )) && die "$dir/speakers.txt: speaker $t is the same as itself"
@@ -656,7 +657,7 @@ merge_speakers() {
     if [[ -z $name ]]; then noname+=($n); continue; fi
     classify_name $name
     # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
-    if (( unsure )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
+    if (( ref_uncertain )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
     case $REPLY in
       unknown) unknown+=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
       uncertain) uncertain+=1 ;;
@@ -667,7 +668,7 @@ merge_speakers() {
   done
 
   # Before the VTT is written: a real name read as unknown shows here.
-  (( ${#read_unknown} )) && print -r -- "read as unknown: ${(j:, :)read_unknown}"
+  (( ${#read_unknown} )) && print -r -- "Read as unknown: ${(j:, :)read_unknown}"
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
   chmod $(/usr/bin/stat -f %Lp "$vtt" 2>/dev/null || /usr/bin/stat -f %Lp "$src") "$TMPVTT"
@@ -702,7 +703,7 @@ merge_speakers() {
   (( ! ${#noname} && ! ${#noline} )) || exit 1
   if [[ $MODE == merge ]]; then
     rm -rf "$dir"
-    print -r -- "Removed $dir"
+    print -r -- "Removed: $dir"
   fi
 }
 
@@ -931,8 +932,9 @@ if [[ $MODE == extract ]]; then
     CLAIMED=0
     print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
-      "Then put the names in the VTT and delete the clips with:" \
-      "  ${SCRIPT:t} -s merge -i ${(q+)FILE}"
+      "Then put the names in the VTT with:" \
+      "  ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
+      "When every speaker has a name, that deletes $DIR/, speakers.txt included. To keep it, use -s merge-keep-files."
   else
     rmdir "$DIR"
     CLAIMED=0
