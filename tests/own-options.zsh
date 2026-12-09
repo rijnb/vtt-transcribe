@@ -50,3 +50,20 @@ refuse "a bare -- after a file" "--: put input files after -i" -i a.mp3 -- b.mp3
 # what stays allowed
 rm -f $FAKE_ARGV; $T -i a.mp3 --language=nl --no-diarize </dev/null >out 2>err; rc=$?
 check "a WhisperX option in = form is still passed on" '(( rc == 0 )) && grep -qx -- "--language=nl" $FAKE_ARGV'
+
+rm -f a.mp3.vtt
+# An abbreviation of the script's own long options is refused, also where WhisperX would read it
+# as an option of its own (--speak is its --speaker_embeddings, which takes no value).
+for pair in --inp:--input --inpu:--input --sp:--speakers --spe:--speakers --speak:--speakers --speaker:--speakers \
+            --da:--date --dat:--date --fo:--force --for:--force --forc:--force --no-:--no-diarize --no-d:--no-diarize \
+            --no-diariz:--no-diarize --cp:--cpu --gp:--gpu --he:--help --hel:--help; do
+  refuse "${pair%:*} (an abbreviation of ${pair#*:})" "${pair%:*}: write ${pair#*:}" -i a.mp3 ${pair%:*}
+done
+refuse "--speak=extract"     "--speak: write --speakers" --speak=extract -i a.mp3
+refuse "--speak extract"     "--speak: write --speakers" --speak extract -i a.mp3
+
+# what stays allowed: WhisperX's own options in full, also those that start like ours
+rm -f a.mp3.vtt
+rm -f $FAKE_ARGV; $T -i a.mp3 --no-diarize --speaker_embeddings --initial_prompt hello </dev/null >out 2>err; rc=$?
+check "--speaker_embeddings and --initial_prompt in full are passed on" \
+  '(( rc == 0 )) && grep -qx -- --speaker_embeddings $FAKE_ARGV && grep -qx -- --initial_prompt $FAKE_ARGV'

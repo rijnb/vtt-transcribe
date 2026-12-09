@@ -111,7 +111,7 @@
 # default), also abbreviated, and so are --version and --python-version (-V, -P), which would
 # print WhisperX's version and no transcript: run whisperx --version for that. The options of
 # this script take their value as the next argument, so --date=WHEN, -d=WHEN and -dWHEN are
-# errors, as is a bare --, and they are not abbreviated: --verb is an error, too.
+# errors, as is a bare --, and they are not abbreviated: --verb and --speak are errors, too.
 # Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
 # whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
 # is missing, the script lists all that are, with how to install each, and exits 1 before
@@ -184,6 +184,14 @@ check_reserved() {
   # --verb would reach WhisperX's own --verbose, which takes the next argument as its value.
   if (( ${#stem} >= 6 )) && [[ $stem != --verbose && --verbose == $stem* ]]; then
     die "$stem: write --verbose"
+  fi
+  # Any other prefix of this script's own long options would reach WhisperX, which reads it as
+  # one of its own: --speak is its --speaker_embeddings, and the others fail there. A prefix that
+  # WhisperX finds ambiguous is also refused. No exact WhisperX option is a prefix of ours.
+  if (( ${#stem} >= 4 )) && [[ $stem == --* ]]; then
+    for name in --input --speakers --date --force --no-diarize --cpu --gpu --help; do
+      [[ $stem == $name ]] || [[ $name != $stem* ]] || die "$stem: write $name"
+    done
   fi
   [[ $stem == --?* ]] || return 0
   for name in --output_dir --output_format --print_progress; do
