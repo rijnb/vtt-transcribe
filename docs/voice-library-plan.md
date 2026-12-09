@@ -1,20 +1,32 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08. Nothing is built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phase 1 is done and the other 7 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
 ## Hard rules
 
 - No real recording ever goes into the repo or to origin. That covers audio and video from TomTom, from the local test set and from any meeting. It also covers everything made from a recording: VTT and JSON output, clips, `speakers.txt` with names, voiceprints and similarity tables. `.gitignore` blocks these file types, but `git add -f` bypasses it, so check `git diff --cached --name-only` before every commit.
-- Real recordings for testing stay in a local folder outside the repo. This plan calls that folder `$VTT_LOCAL_RECORDINGS`. Experiment output goes to a temporary folder outside the repo too.
+- Real recordings for testing stay in a local directory outside the repo. This plan calls that directory `$VTT_LOCAL_RECORDINGS`. Experiment output goes to a temporary directory outside the repo too.
 - Repo tests use generated speech only, made with macOS `say` at run time, as `tests/e2e.zsh` does now.
 - All work happens on a branch. Merge to `main` and push only when the user asks.
 - Voiceprints are biometric data about colleagues. The library stays on the user's machine. Before the user runs it on other people's voices, a privacy check at TomTom may be needed.
 
 ## What exists today
 
-The speaker flow has 2 steps. `-s extract` transcribes and writes `./X.vtt.speakers/` with clips, an empty `speakers.txt` and `original.vtt`. `-s merge` writes the typed names into the VTT, rebuilt from `original.vtt` each time, so a merge can be repeated and a name corrected.
+The speaker flow has 2 steps. `-s extract` transcribes and writes `./X.vtt.speakers/` with clips, `speakers.txt` and `original.vtt`. `speakers.txt` starts with a header of `#` comment lines that say how to use it, followed by 1 empty `speaker N:` line per speaker. `-s merge` writes the typed names into the VTT, rebuilt from `original.vtt` each time, so a merge can be repeated and a name corrected.
+
+`speakers.txt` follows these rules today:
+
+- A comment is a line whose first character, after any spaces, is `#`. Merge ignores it, and a `#` inside a name is part of the name.
+- A name that means "unknown for good" keeps the label in the VTT and counts as done. The words and patterns are listed under Decisions, and they live in 1 table in the script.
+- A name that ends in `?`, such as `Ann?`, is uncertain. The VTT gets it as typed and the line counts as named.
+- `=N` is the same person as speaker N, and `=N?` is probably the same person. Any other name that starts with `=` is an error.
+- A blank name is not named yet: merge exits 1 and keeps the directory.
+
+`-v` is refused with a message, and `--verbose` is the only way to ask for WhisperX's output. That frees `-v` for `--voices`.
+
+`tools/voice-similarity.py` exists, with its own tests, see phase 0 below. A first phase-0 run on local recordings exists too. It stays local, and this file records nothing from it until the user's listening verdicts are in. `T` and `S` stay open until then.
 
 WhisperX can give 1 voiceprint per speaker. This was measured on 2026-12-08 with the installed WhisperX, on a generated 2-voice clip. The flag is `--speaker_embeddings` and takes no value. With `--output_format json`, the JSON gets a top-level key `speaker_embeddings`, a map from label to a list of 256 numbers, for example `SPEAKER_00` and `SPEAKER_01`. The 2 synthetic voices had a cosine similarity of 0.246. Synthetic voices say nothing about real ones, so that number sets no threshold.
 
@@ -55,7 +67,7 @@ The hash reveals nothing about the content. Its cost is 1 read of the whole file
 
 The key assumes that WhisperX gives a recording the same labels on every run. That is not tested. If phase 0 shows the labels can change between runs, job 1 also has to match the voiceprints themselves, not only the labels.
 
-The script writes the library atomically: a temporary file in the same folder, then a rename.
+The script writes the library atomically: a temporary file in the same directory, then a rename.
 
 ### Matching
 
@@ -79,7 +91,7 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 `speakers.txt` starts with comment lines that explain how to use it, and shows each guess with a marker:
 
 ```
-# Listen to the clips "speaker N, clip M.mp3" in this folder and type each
+# Listen to the clips "speaker N, clip M.mp3" in this directory and type each
 # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
 # A name followed by "(guess 0.84)" was filled in from earlier recordings, with
 # its similarity score. Listen to its clip: leave it if it is right, or replace it
@@ -87,8 +99,8 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 # the VTT). Words like unknown, speaker, guest, a number, . or - count the same. If
 # you are unsure of a name, type it with a ?, such as Ann?. For the same person as
 # speaker N, type =N, or =N? if unsure.
-# Then run: vtt-transcribe.sh -i meeting.mp3 -s merge
-# Lines that start with # are comments and are ignored.
+# Then run: vtt-transcribe.sh -s merge -i meeting.mp3
+# Lines whose first character, after any spaces, is # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
 speaker 2:
 speaker 3: Bob (guess 0.79)
@@ -113,7 +125,7 @@ Merge reads `Ann (guess 0.84)` as the name "Ann". It compares the final names wi
 | Typed `=3` | Speaker 3's outcome applies to this speaker too. When speaker 3 is learned as a person, both labels' voiceprints go to that person: this is how 1 person split into several labels is joined. |
 | Typed `=3?` | Probably the same person as speaker 3. A real name there, such as `Ann`, becomes the uncertain name `Ann?` here. Unknown stays unknown, and not named yet stays not named yet. Nothing is learned for this speaker. |
 | Typed `=Ann` or any other name that starts with `=` and is not `=N` or `=N?` | An error that names `speakers.txt`. Write a name without the `=`. |
-| Left a line blank | Nothing. Merge then exits 1 and keeps the folder, because the speaker is not named yet. |
+| Left a line blank | Nothing. Merge then exits 1 and keeps the directory, because the speaker is not named yet. |
 
 The library keys each voiceprint by its source, the recording and the label. A later merge of the same recording therefore moves a voiceprint to its new owner instead of adding a 2nd one, and running merge twice leaves the same library as running it once. A merge learns only from speakers with at least `S` seconds of speech.
 
@@ -140,13 +152,13 @@ A person keeps at most 10 voiceprints. When merge adds an 11th, it drops the old
 
 Taken on 2026-12-09:
 
-- `--voices` with short form `-v`, and the modes in the table above. This changes the existing command line: `-v` means verbose today and becomes short for `--voices`. Only `--verbose` means verbose. Help, README and the tests that use `-v` change with it.
+- `--voices` with short form `-v`, and the modes in the table above. `-v` is refused today, since build phase 1 freed it, and becomes short for `--voices`. Only `--verbose` means verbose. Help and README change with it when `--voices` is built.
 - Pre-filling and learning are on by default, as `--voices learn`. `--voices off` turns both off.
-- `-s merge-keep-files` is `-s merge` and keeps the `.speakers` folder. It learns the same way.
+- `-s merge-keep-files` is `-s merge` and keeps the `.speakers` directory. It learns the same way.
 - At most 10 voiceprints per person, the oldest dropped first. `--voices trim` keeps only the newest per person.
 - `--voices forget` takes an extended regular expression that must match the whole name.
 - `speakers.txt` allows `#` comment lines, and extract writes an explanation at the top.
-- A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the folder and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` folder exits 0. It prints "nothing to merge: there is no <dir>; N speakers have no name in <vtt>" when labels remain, and "already merged" only when none remain.
+- A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the directory and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` directory exits 0. It prints "Nothing to merge: there is no <dir>; N speakers have no name in <vtt>" when labels remain, and "Already merged: <vtt>" only when none remain.
 - More unknown names, in the same table: each unknown word (`unknown`, `speaker`, `person`, `guest`, `n/a`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand`; not `na`, `x` or `gast`, which are also real names), alone or followed by a number; a raw label such as `SPEAKER_01`; a run of only `?`, `.` or `-`; and digits only. They replace the shorter list in the previous decision.
 - An uncertain name is a real name followed by `?`, such as `Ann?` or `Ann ?`. The VTT gets it as typed, the line counts as named and merge counts it as uncertain, and the library never learns it. A name that is only `?`s, or an unknown word followed by `?`, is unknown.
 - `speaker 7: =3` (or `= 3`) means speaker 7 is the same as speaker 3. Chains resolve. A reference to a speaker not in the file, to itself, or in a circle is an error that names `speakers.txt`. A `=N` line counts like its target. In the library, both labels' voiceprints go to the same person.
@@ -162,9 +174,9 @@ Taken on 2026-12-09:
 Do this before writing any script code. If the numbers don't separate, the design changes, and the build is wasted.
 
 1. The user picks 2 to 4 recordings in `$VTT_LOCAL_RECORDINGS` with partly the same people. Ideally 1 is an online meeting and 1 a live session.
-2. Run WhisperX directly per recording into a temporary folder outside the repo, with `--diarize --speaker_embeddings --output_format json`. Also run `vtt-transcribe.sh -s extract`, from inside that temporary folder, for the clips. Run 1 recording twice and check that it gets the same labels and near-identical voiceprints both times, since the source key depends on that.
+2. Run WhisperX directly per recording into a temporary directory outside the repo, with `--diarize --speaker_embeddings --output_format json`. Also run `vtt-transcribe.sh -s extract`, from inside that temporary directory, for the clips. Run 1 recording twice and check that it gets the same labels and near-identical voiceprints both times, since the source key depends on that.
 3. A small tool, `tools/voice-similarity.py`, reads the JSON files and prints a table of all cross-recording speaker pairs with their cosine similarity, plus the scores of all same-recording pairs. The tool may be committed. Its input and output stay local.
-   Run it with WhisperX's Python, which has numpy: `"$(head -n 1 "$(command -v whisperx)" | sed 's/^#!//')" tools/voice-similarity.py a.json b.json ...`, 1 JSON per recording. The report lists the speakers with their seconds of speech, then the cross-recording pairs from high to low, then the same-recording pairs, and ends with a 1-line summary. `--min-seconds S` leaves short speakers out of the pairs, and `--tsv` prints rows for later analysis. It reads only the files you give it and writes only to the terminal, so redirect the output to the temporary folder, never into the repo.
+   Run it with WhisperX's Python, which has numpy: `"$(head -n 1 "$(command -v whisperx)" | sed 's/^#!//')" tools/voice-similarity.py a.json b.json ...`, 1 JSON per recording. The report has 5 parts. Recordings lists each input as `r1`, `r2` and so on with the file name as you gave it, so the report holds real file names and never goes into the repo. Speakers lists each speaker with its seconds of speech. Then come the cross-recording pairs from high to low, the same-recording pairs, and a 1-line summary. `--min-seconds S` leaves short speakers out of the pairs, and `--tsv` prints rows for later analysis. It reads only the files you give it and writes only to the terminal, so redirect the output to the temporary directory, never into the repo.
    Checked on generated speech only (2 `say` voices, 2 recordings of about 30 s): the same voice across recordings scored 0.96, different voices 0.16, and running 1 recording twice gave the same labels and identical voiceprints. That says the tool works, not what real voices do.
 4. The user listens to clips and marks which cross-recording pairs are the same person.
 5. Compare 3 groups of scores:
@@ -174,14 +186,14 @@ Do this before writing any script code. If the numbers don't separate, the desig
 
 Decision: if the lowest same-person score sits clearly above the highest different-person score, set `T` in that gap and build. If the ranges overlap, pre-filling would mostly guess wrong or stay blank. Then fall back to matching within 1 meeting only, or stop. That fallback compares the voiceprints of the recordings of 1 meeting with each other, without a library. The meeting gets 1 shared `speakers.txt` with every voice once, and nothing is remembered between meetings. A strict threshold matters less there, because a wrong grouping shows up when the 2 clips of 1 speaker come from different recordings.
 
-Record the result in this file as numbers and counts only, without names or file names.
+Record the result in this file as numbers and counts only, without names or file names. The first run exists locally, and nothing is recorded until the user's listening verdicts are in.
 
 ## Build phases
 
 Each phase ends with its tests green on the branch and a commit. The test suite is `zsh -f tests/run.zsh`.
 
-1. **Comments in `speakers.txt`, and `-v` freed up.** This phase needs no voice library and can be built before phase 0 has results. Extract writes the comment header, and merge skips comment lines. `-v` stops meaning verbose: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
-2. **Voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` folder. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
+1. **Done: comments in `speakers.txt`, and `-v` freed up.** This phase needed no voice library. Extract writes the comment header, and merge skips comment lines. `-v` is refused: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
+2. **Voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
 3. **Library and matching.** A Python part, run by WhisperX's own Python as the wrapper is now, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
 4. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
 5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
