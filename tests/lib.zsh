@@ -28,14 +28,15 @@ REAL_PY=
 }
 export VTT_TEST_REAL_PY=$REAL_PY PYTHONDONTWRITEBYTECODE=1   # no __pycache__ in tests/fakes
 
-# The script's own temporary directories: macOS mktemp -d ignores $TMPDIR.
-SYSTMP=$(getconf DARWIN_USER_TEMP_DIR)
-SYSTMP=${SYSTMP%/}
 W=$(mktemp -d "${TMPDIR:-/tmp}/vtt-tests.XXXXXX") || exit 1
 W=${W:A}
 trap 'rm -rf "$W"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# The script makes its work directories in $TMPDIR: keep them inside this test's own directory.
+mkdir $W/tmp
+export TMPDIR=$W/tmp
 
 STUBS=$W/bin
 cp -RP $TESTS/bin $STUBS

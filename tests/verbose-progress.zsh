@@ -14,7 +14,7 @@ rm -f a.mp3.vtt; go --no-diarize --verbose -i a.mp3
 check "--verbose is ours: WhisperX's own is not passed on" '! grep -qx -- --verbose $FAKE_ARGV'
 
 fresh vp; : > a.mp3
-tmps() { print -l $SYSTMP/tmp.*(N/) | wc -l; }
+tmps() { local d=($TMPDIR/vtt-transcribe.*(N/)); print $#d; }
 before=$(tmps)
 FAKE_MODE=novtt $T -i a.mp3 --verbose </dev/null >out 2>&1; rc=$?; after=$(tmps)
 grep 'no VTT' out | sed 's/^/  | /'

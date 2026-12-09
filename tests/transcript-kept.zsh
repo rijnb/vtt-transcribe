@@ -10,4 +10,3 @@ $T -i a.mp3 </dev/null >$W/g1b.out 2>&1; rc=$?; chmod u+w .
 print -r -- "  cwd not writable: rc=$rc"; sed 's/^/  | /' $W/g1b.out
 named=$(grep -o 'transcript is in .*' $W/g1b.out | cut -c18-)
 check "unwritable cwd: error names a VTT that still exists" '(( rc )) && [[ -n $named && -f $named ]] && grep -q "hello from" $named'
-[[ $named == $SYSTMP/tmp.*/*.vtt ]] && rm -rf ${named:h}

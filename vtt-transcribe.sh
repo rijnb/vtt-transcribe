@@ -122,7 +122,8 @@
 # given, on huggingface.co). The script checks that access first; offline it warns and
 # goes on with the models in the cache.
 #
-# If WhisperX fails, its full log is kept in a temporary directory whose path is printed
+# If WhisperX fails, its full log is kept in a temporary directory (vtt-transcribe.XXXXXX in
+# $TMPDIR, or /tmp) whose path is printed
 # (not with --verbose, where WhisperX writes to the terminal).
 
 setopt err_return pipe_fail
@@ -456,7 +457,7 @@ if (( ${#FILES} > 1 )); then
   exit 0
 fi
 
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/vtt-transcribe.XXXXXX") || die "cannot make a temporary directory in ${TMPDIR:-/tmp}"
 LOG="$WORK/whisperx.log"
 
 # A cue's timing line, "00:01.000 --> 00:04.500", maybe with cue settings after it.

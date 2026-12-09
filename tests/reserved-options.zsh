@@ -18,5 +18,5 @@ done
 check "every reserved option refused before WhisperX ($bad reached it)" '(( bad == 0 ))'
 for a in '--language nl' '--model medium' '--min_speakers 2'; do
   rm -f a.mp3.vtt; $T -i a.mp3 --verbose ${=a} </dev/null >out 2>&1; rc=$?
-  check "allowed: $a" '(( rc == 0 )) && grep -q "output_dir=$SYSTMP/tmp\..*output_format=vtt print_progress=True diarize=True hf_token=None" out'
+  check "allowed: $a" '(( rc == 0 )) && grep -q "output_dir=$TMPDIR/vtt-transcribe\..*output_format=vtt print_progress=True diarize=True hf_token=None" out'
 done

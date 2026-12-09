@@ -18,7 +18,8 @@ $T -i a.mp3 --force -s extract </dev/null >out 2>&1; rc=$?
 check "--force --speakers extract replaces the old .speakers" '(( ! rc )) && ! grep -q Old a.mp3.vtt.speakers/speakers.txt && [[ -f "a.mp3.vtt.speakers/speaker 1, clip 1.mp3" ]]'
 fresh g2c; : > a.mp3
 FAKE_MODE=fail $T -i a.mp3 -s extract </dev/null >out 2>&1; rc=$?
-log=$(grep -o 'full log: .*' out | cut -c11-); [[ $log == $SYSTMP/tmp.*/whisperx.log ]] && rm -rf ${log:h}
+log=$(grep -o 'full log: .*' out | cut -c11-)
+check "a failed run keeps its log in \$TMPDIR/vtt-transcribe.*" '[[ $log == $TMPDIR/vtt-transcribe.*/whisperx.log && -f $log ]]'
 check "failed extract run removes its .speakers claim" '(( rc )) && [[ ! -e a.mp3.vtt.speakers ]]'
 integer nested=0 both=0
 for i in 1 2 3 4 5; do

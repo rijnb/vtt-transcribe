@@ -160,7 +160,7 @@ The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_form
 
 On a terminal, the script shows each step on its own line and redraws the lines every second. A done step shows its time. The current step shows its percentage, an estimate of the time left, and the time so far. The steps are loading models, transcribing, aligning words, and, with speaker separation, 2 steps that identify the speakers. When standard error is not a terminal, the script prints 1 line as each step starts.
 
-If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept.
+If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory, named `vtt-transcribe.XXXXXX`, in `$TMPDIR` (`/tmp` if that is not set). The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept.
 
 Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
 
