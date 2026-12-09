@@ -441,8 +441,8 @@ cut_clips() {
   print -rl -- \
     '# Listen to the clips "speaker N, clip M.mp3" in this folder and type each' \
     "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
-    "# Leave a line blank for a speaker you don't know." \
-    "# Then run: ${SCRIPT:t} -s merge -i ${(q-)FILE}" \
+    "# For a speaker you don't recognize, type a placeholder such as \"Unknown 1\"." \
+    "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
     '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
     # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
@@ -737,7 +737,7 @@ if [[ $MODE == extract ]]; then
     print -rl -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/" \
       "Listen to the clips and type each speaker's name after its colon in $DIR/speakers.txt." \
       "Then put the names in the VTT and delete the clips with:" \
-      "  ${SCRIPT:t} -s merge -i ${(q-)FILE}"
+      "  ${SCRIPT:t} -s merge -i ${(q+)FILE}"
   else
     rmdir "$DIR"
     CLAIMED=0

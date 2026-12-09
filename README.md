@@ -103,7 +103,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    ```
    # Listen to the clips "speaker N, clip M.mp3" in this folder and type each
    # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
-   # Leave a line blank for a speaker you don't know.
+   # For a speaker you don't recognize, type a placeholder such as "Unknown 1".
    # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
    # Lines that start with # are comments and are ignored.
    speaker 1: Anna

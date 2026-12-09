@@ -12,6 +12,8 @@ check "extract: the header gives the merge command with the script's name and th
   'grep -qxF "# Then run: ${T:t} -s merge -i a.mp3" $S'
 check "extract: the header says what a comment is, and says nothing of guesses" \
   'grep -qF "Lines that start with # are comments" $S && ! grep -qi guess $S'
+check "extract: the header advises a placeholder name for an unknown speaker, not a blank line" \
+  'grep -qF "type a placeholder such as \"Unknown 1\"" $S && ! grep -qi "blank" $S'
 sed -n '1,5p' $S | sed 's/^/  | /'
 
 $T -i 'my talk.mp3' -s extract </dev/null >/dev/null 2>&1
@@ -45,3 +47,15 @@ print -r -- '# fine
 speaker 1 Ann' > $S
 $T -i a.mp3 -s merge-keep-files >out 2>err; rc=$?
 check "a malformed line after a comment is still an error" '(( rc == 1 )) && grep -q "want \"speaker N: name\"" err'
+
+# A file name with a newline stays on 1 header line, so the untouched header still merges.
+fresh nl; NL=$'a\nb.mp3'; : > $NL
+$T -i $NL -s extract </dev/null >out 2>err; rc=$?
+D="$NL.vtt.speakers"
+check "extract: a file name with a newline keeps every header line a comment" \
+  '(( rc == 0 )) && [[ $(head -n 5 $D/speakers.txt | grep -c "^# ") == 5 && $(grep -vc "^#" $D/speakers.txt) == 2 ]]'
+check "extract: the header command with a newline reads back as the same name in zsh" \
+  'line=$(grep "^# Then run: " $D/speakers.txt); [[ $(zsh -fc "print -rn -- \${(Q)\${(z)1}[-1]}" _ "${line#\# Then run: }") == $NL ]]'
+$T -i $NL -s merge >out 2>err; rc=$?
+check "merge of the untouched header with a newline in the name: no parse error" \
+  '(( rc == 1 )) && ! grep -q "want \"speaker N: name\"" err && grep -q "0 of 2 speakers named" out'
