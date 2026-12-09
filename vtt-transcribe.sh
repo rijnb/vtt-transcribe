@@ -59,6 +59,16 @@
 #                            it. A comment is a line whose first character, after any
 #                            spaces, is #; merge ignores it, and you can add your own
 #                            anywhere. A # inside a name is part of the name.
+#                            If you have a voice library, ${XDG_CONFIG_HOME:-~/.config}/
+#                            vtt-transcribe/voices.json, extract fills in the names it
+#                            recognizes from earlier recordings: "speaker 1: Ann (guess
+#                            0.84)", with the similarity score. Listen to its clips, then
+#                            keep the name or type the right one over it. The merge reads
+#                            only a trailing "(guess N.NN)" as that marker and drops it:
+#                            Ann (guess 0.84) is the name Ann, while Ann (HR) stays as
+#                            typed. A guess is also written to guesses.json in the
+#                            directory. Extract only reads the library, and without one
+#                            every name is blank.
 #                            Special names:
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
@@ -596,32 +606,83 @@ plan_clips() {
     }' "$1"
 }
 
-# Cuts the clips into $WORK/speakers and sets NSPEAKERS and NCLIPS.
+# Cuts the clips into $WORK/speakers and sets NSPEAKERS, NCLIPS and SPEAKER_NUMS, the speakers'
+# numbers in order. write_speakers_txt writes the file that names them.
 integer NSPEAKERS=0 NCLIPS=0
+typeset -a SPEAKER_NUMS=()
 cut_clips() {
   local plan stage="$WORK/speakers" spk k start dur last=""
   plan=$(plan_clips "$1")
   [[ -n $plan ]] || return 0
   mkdir "$stage"
-  print -rl -- \
-    '# Listen to the clips "speaker N, clip M.mp3" in this directory and type each' \
-    "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
-    '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
-    '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
-    '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.' \
-    "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
-    '# Lines whose first character, after any spaces, is # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
     # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
     ffmpeg -nostdin -v error -ss $start -t $dur -i "$FILE" -vn -c:a libmp3lame -q:a 4 \
       "$stage/speaker $spk, clip $k.mp3" || die "ffmpeg failed on speaker $spk, clip $k"
     NCLIPS+=1
     if [[ $spk != $last ]]; then
-      print -r -- "speaker $spk: " >> "$stage/speakers.txt"
+      SPEAKER_NUMS+=($spk)
       NSPEAKERS+=1
       last=$spk
     fi
   done <<< $plan
+}
+
+# A name that was filled in from the voice library is followed by this marker in speakers.txt:
+# "Ann (guess 0.84)". The merge reads the same form, see GUESS_RE.
+GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+\)$'
+
+# The names the voice library guesses, in GUESSED: speaker number -> "Ann (guess 0.84)". Matches the
+# voiceprints of this recording (see write_voiceprints) with ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/
+# voices.json, and writes guesses.json next to them. Nothing to match, no library or no guess
+# leaves GUESSED empty without a word; a failure warns, and the names stay blank. It never
+# writes the library.
+typeset -A GUESSED
+match_voices() {
+  setopt local_options extended_glob
+  local stage="$WORK/speakers" library=${XDG_CONFIG_HOME:-$HOME/.config}/vtt-transcribe/voices.json
+  local msgs line
+  [[ -f $stage/voiceprints.json && -e $library ]] || return 0
+  # voices.py says 1 problem per line, which become warnings.
+  if ! msgs=$("$PY" -P "$LIB/voices.py" match "$stage/voiceprints.json" "$library" "$stage/guesses.json" 2>&1); then
+    for line in ${(f)msgs}; do warn "voices: $line"; done
+    rm -f "$stage/guesses.json"
+    return 0
+  fi
+  for line in ${(f)msgs}; do warn "voices: $line"; done
+  if ! msgs=$("$PY" -P "$LIB/voices.py" guess-lines "$stage/guesses.json" 2>&1); then
+    for line in ${(f)msgs}; do warn "voices: $line"; done
+    rm -f "$stage/guesses.json"
+    return 0
+  fi
+  # Lines of N, name and score, split by tabs; a warning of guess-lines is the same stream.
+  for line in ${(f)msgs}; do
+    [[ $line == [0-9]##$'\t'*$'\t'[0-9.]## ]] || { warn "voices: $line"; continue; }
+    GUESSED[${line%%$'\t'*}]="${${line#*$'\t'}%$'\t'*} (guess ${line##*$'\t'})"
+  done
+  # No guess: nothing changes, and no file about it.
+  (( ${#GUESSED} )) || rm -f "$stage/guesses.json"
+}
+
+# Writes $WORK/speakers/speakers.txt: the header and 1 line per speaker, with the guessed name
+# after the colon if there is one.
+write_speakers_txt() {
+  local spk
+  {
+    print -rl -- \
+      '# Listen to the clips "speaker N, clip M.mp3" in this directory and type each' \
+      "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT."
+    (( ${#GUESSED} )) && print -rl -- \
+      '# A name with (guess 0.84) was filled in from earlier recordings, with its similarity score;' \
+      '# listen to its clips and keep it, or type the right name over it.'
+    print -rl -- \
+      '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
+      '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
+      '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.' \
+      "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
+      '# Lines whose first character, after any spaces, is # are comments and are ignored.'
+    for spk in $SPEAKER_NUMS; do print -r -- "speaker $spk: ${GUESSED[$spk]}"; done
+  } > "$WORK/speakers/speakers.txt"
 }
 
 # Writes the speakers' voiceprints, from WhisperX's JSON in $WORK, to $WORK/speakers/voiceprints.json
@@ -736,6 +797,8 @@ merge_speakers() {
     (( ${#match[1]##0#} <= 9 )) || die "$dir/speakers.txt: speaker number too large (at most 9 digits): $line"
     n=$(( 10#$match[1] ))
     name=${match[2]%%[[:space:]]#}
+    # "Ann (guess 0.84)" is the name Ann; "Ann (HR)" and "Ann (guess)" are names as typed.
+    [[ $name =~ $GUESS_RE ]] && name=${name[1,MBEGIN-1]}
     check_ref "$name"
     (( n >= 1 )) || die "$dir/speakers.txt: speakers count from 1, got: $line"
     (( ! ${+names[$n]} )) || die "$dir/speakers.txt: speaker $n appears twice"
@@ -1072,6 +1135,8 @@ if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
     write_voiceprints
+    match_voices
+    write_speakers_txt
     # The VTT before any names, which --speakers merge starts from every time.
     cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"

@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1, 2 and 3 are done and the other 5 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 4 are done and the other 4 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -117,12 +117,11 @@ If the file cannot be written (no `speaker_embeddings` in the JSON, no usable ve
 ```
 # Listen to the clips "speaker N, clip M.mp3" in this directory and type each
 # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
-# A name followed by "(guess 0.84)" was filled in from earlier recordings, with
-# its similarity score. Listen to its clip: leave it if it is right, or replace it
-# with the right name. For a speaker you can never name, type ? (the label stays in
-# the VTT). Words like unknown, speaker, guest, a number, . or - count the same. If
-# you are unsure of a name, type it with a ?, such as Ann?. For the same person as
-# speaker N, type =N, or =N? if unsure.
+# A name with (guess 0.84) was filled in from earlier recordings, with its similarity score;
+# listen to its clips and keep it, or type the right name over it.
+# For a speaker you can never name, type ? (the label stays in the VTT). Words like
+# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a
+# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.
 # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
 # Lines whose first character, after any spaces, is # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
@@ -241,8 +240,8 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 
 1. **Done: comments in `speakers.txt`, and `-v` freed up.** This phase needed no voice library. Extract writes the comment header, and merge skips comment lines. `-v` is refused: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
 2. **Done: voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
-3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Not wired into extract yet, which is phase 4. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
-4. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
+3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
+4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and merge strips the marker. Tests in `tests/prefill.zsh`.
 5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
 6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, and the cap of 10 voiceprints per person. Tests per command, including `forget` with a regex that matches part of a name only, a regex that matches nobody, and an 11th voiceprint dropping the oldest.
 7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.

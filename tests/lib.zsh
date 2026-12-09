@@ -6,6 +6,8 @@
 # STUBS  $W/bin: a copy of tests/bin with a whisperx launcher next to each stub python (a
 #        shebang needs an absolute path, so the launchers cannot be committed)
 #
+# XDG_CONFIG_HOME is $W/config, where the script looks for the voice library (vtt-transcribe/voices.json).
+#
 # The environment is isolated: PATH is the default stubs and /usr/bin:/bin, HF_TOKEN is a
 # fake, and no FAKE_* variable leaks in. The e2e test sets VTT_TEST_REAL=1
 # before it sources this file to keep the real PATH and HF_TOKEN.
@@ -45,6 +47,9 @@ for d in $STUBS/*(/); do
   print -r -- "#!$d/python" > $d/whisperx
   chmod +x $d/whisperx
 done
+
+# The voice library is read from here, never from the real one under $HOME.
+export XDG_CONFIG_HOME=$W/config
 
 if [[ -z $VTT_TEST_REAL ]]; then
   mkdir $W/zdot   # an empty ZDOTDIR, so the user's zsh startup files stay out of it

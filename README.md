@@ -118,6 +118,15 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
    The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name. The merge reads the file with Windows line ends or with a UTF-8 byte order mark, as some editors save it, too.
 
+   If you have a voice library, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`, extract fills in the names it recognizes from earlier recordings, and shows the similarity score as a marker:
+
+   ```
+   speaker 1: Anna (guess 0.84)
+   speaker 2:
+   ```
+
+   A guessed name is a suggestion. Listen to its clips, then keep it or type the right name over it. A header line explains the marker. Every speaker still gets its clips. The names come from the library on your machine, which extract only reads, and `guesses.json` in the directory records them. The merge reads a trailing `(guess N.NN)`, with any spaces before it, as the marker and leaves it out of the name: `Anna (guess 0.84)` is the name `Anna`, and `Anna? (guess 0.84)` is the uncertain name `Anna?`. Anything else in parentheses stays in the name, such as `Anna (HR)` or `Anna (guess)`. Without a library, or without a speaker the library knows, every name is blank. If the library cannot be read, extract warns once and leaves the names blank. The merge does not add to the library yet.
+
    Some names mean something special:
 
    - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon` and `niemand`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names, and so are `Na`, `Gast` and `X`.

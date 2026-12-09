@@ -31,12 +31,21 @@
 # It exits 1, and writes nothing, when VOICEPRINTS cannot be used. Warnings and errors go to
 # stderr, 1 per line. OUT is written with mode 600, as above.
 #
+#   python -P lib/voices.py guess-lines GUESSES.json
+#
+# guess-lines prints the guesses of a guesses.json for speakers.txt, 1 line per guess, sorted by
+# speaker number: N, a tab, the name, a tab, the score with 2 decimals. N is the label's number
+# plus 1, so SPEAKER_00 is speaker 1. A guess that speakers.txt cannot hold (a label that is not
+# SPEAKER_NN, a name with a control character, with spaces around it or starting with =) is left
+# out, with a warning on stderr. It exits 1 when GUESSES.json cannot be used.
+#
 # The file imports only the standard library, so -P keeps this directory off sys.path.
 
 import hashlib
 import json
 import math
 import os
+import re
 import sys
 
 DIM = 256
@@ -252,14 +261,39 @@ def match(voiceprints_path, library_path, out_path):
     return write_json(out_path, {"version": VERSION, "recording": recording, "guesses": guesses})
 
 
+def guess_lines(path, warn):
+    """The lines "N<TAB>name<TAB>score" of a guesses.json, or the reason it is unusable."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        found = {}
+        for label, g in data["guesses"].items():
+            m = re.fullmatch(r"SPEAKER_([0-9]{1,9})", label)
+            name, score = g["name"], g["score"]
+            if not m or not isinstance(name, str) or not is_number(score):
+                warn(f"the guess for {label} in {path} is not usable and is left out")
+            elif name != name.strip() or name.startswith("=") or any(ord(c) < 32 or ord(c) == 127 for c in name):
+                warn(f"the guess for {label} in {path} is not a name that speakers.txt can hold and is left out")
+            else:
+                found[int(m.group(1)) + 1] = f"{name}\t{score:.2f}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return None, f"cannot read {path}: {e}"
+    return [f"{n}\t{found[n]}" for n in sorted(found)], None
+
+
 def main(argv):
     if len(argv) == 5 and argv[1] == "voiceprints":
         reason = voiceprints(argv[2], argv[3], argv[4])
     elif len(argv) == 5 and argv[1] == "match":
         reason = match(argv[2], argv[3], argv[4])
+    elif len(argv) == 3 and argv[1] == "guess-lines":
+        lines, reason = guess_lines(argv[2], lambda msg: print(msg, file=sys.stderr))
+        if lines:
+            print("\n".join(lines))
     else:
         print("usage: voices.py voiceprints WHISPERX.json AUDIO OUT.json\n"
-              "       voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json", file=sys.stderr)
+              "       voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json\n"
+              "       voices.py guess-lines GUESSES.json", file=sys.stderr)
         return 2
     if reason:
         print(reason, file=sys.stderr)
