@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 5 are done and the other 3 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 6 are done and the other 2 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -24,7 +24,7 @@ The speaker flow has 2 steps. `-s extract` transcribes and writes `./X.vtt.speak
 - `=N` is the same person as speaker N, and `=N?` is probably the same person. Any other name that starts with `=` is an error.
 - A blank name is not named yet: merge exits 1 and keeps the directory.
 
-`-v` is refused with a message, and `--verbose` is the only way to ask for WhisperX's output. That frees `-v` for `--voices`.
+`-v` is short for `--voices`, and `--verbose` is the only way to ask for WhisperX's output.
 
 `tools/voice-similarity.py` exists, with its own tests, see phase 0 below. A first phase-0 run on local recordings exists too. It stays local, and this file records nothing from it until the user's listening verdicts are in. `T` and `S` stay open until then.
 
@@ -184,10 +184,14 @@ The option is `--voices MODE`, with `-v MODE` as its short form:
 | `--voices off` | Neither: extract writes blank names, and merge leaves the library alone. |
 | `--voices list` | Lists each person with the number of voiceprints and the date of the newest. |
 | `--voices rename OLD NEW` | Renames a person. If NEW exists, OLD's voiceprints join NEW's. |
-| `--voices forget REGEX` | Removes every person whose whole name matches the extended regular expression, and prints each removed name. The regex must match the whole name, so `Ann` removes Ann but not Joanne, and `'Ann.*'` removes both Ann and Anna. A regex that matches nobody is an error. |
-| `--voices trim` | Keeps only the newest voiceprint of each person. |
+| `--voices forget REGEX` | Removes every person whose whole name matches the Python regular expression, case counting, and prints each removed name. The regex must match the whole name, so `Ann` removes Ann but not Joanne, and `'Ann.*'` removes both Ann and Anna. A regex that matches nobody is an error. |
+| `--voices trim` | Keeps only the newest voiceprint of each person, by `added`, and of 2 on the same day the later in the list. |
 
 `learn` and `off` go with `-s extract` and `-s merge`. `list`, `rename`, `forget` and `trim` are commands of their own, so they take no `-i` and no transcription options.
+
+As built in build phase 6. `learn` and `off` are accepted in every mode and change nothing without `-s`; a batch passes them on to the run of each file. `off` skips `match` in extract, so `voiceprints.json` is still written but `guesses.json` is not, and skips `learn` in merge before it looks for WhisperX's Python, so such a merge needs no WhisperX. The 4 commands are dispatched right after the arguments are read, before any check of input files or tools. With `-i`, `-s`, `--set-date` or a transcription option they are an error that names what they do not take. They run `lib/voices.py list|rename|forget|trim ... LIBRARY` with WhisperX's Python, and without `whisperx` they print the missing-tools report. `--voices=MODE`, `-vMODE`, a 2nd `--voices` with another mode and an abbreviation such as `--voi` are refused like the other options of the script.
+
+`rename`, `forget` and `trim` write through `update_library()`, the same helper that `learn` uses: the lock, the symlink rule, the atomic write and "write only when it changes". It runs a pure function from the library to the new library and the report, and a missing library is an empty one that is never made unless the change adds something. The script checks NEW against the name rules of `speakers.txt` before it starts Python: not empty, no spaces around it, no control character, no `=` at the start, no `|`, no `(guess N.NN)` marker, and not an unknown or uncertain name. A rename into an existing person puts NEW's voiceprints first, then OLD's, in NEW's place, and caps them with the rule for other recordings. `rename` of a name that is not there, a `forget` that matches nobody or is not a valid regex, and a library that cannot be used exit 1 with the reason and leave the file as it was. The report lines are `Ann: 2 voiceprints, newest added 2026-12-08`, `The voice library is empty: <path>`, `Renamed: Ann to Bob, who has 5 voiceprints now`, `Not kept: 2 voiceprints, the oldest, as a person keeps at most 10`, `Forgot: Ann (2 voiceprints)`, `Trimmed: 3 voiceprints removed; each person keeps only the newest` and `Nothing to trim: nobody has more than 1 voiceprint`.
 
 A person keeps at most 10 voiceprints. When merge adds an 11th, it drops the oldest by `added` date of another recording, as "As built" under "Merge, and noticing edits" says. A voiceprint that merge moves to another person, as in job 1 above, counts toward its new owner.
 
@@ -195,11 +199,11 @@ A person keeps at most 10 voiceprints. When merge adds an 11th, it drops the old
 
 Taken on 2026-12-09:
 
-- `--voices` with short form `-v`, and the modes in the table above. `-v` is refused today, since build phase 1 freed it, and becomes short for `--voices`. Only `--verbose` means verbose. Help and README change with it when `--voices` is built.
+- `--voices` with short form `-v`, and the modes in the table above. Since build phase 6 `-v` is short for `--voices`. Only `--verbose` means verbose.
 - Pre-filling and learning are on by default, as `--voices learn`. `--voices off` turns both off.
 - `-s merge-keep-files` is `-s merge` and keeps the `.speakers` directory. It learns the same way.
 - At most 10 voiceprints per person, the oldest dropped first. `--voices trim` keeps only the newest per person.
-- `--voices forget` takes an extended regular expression that must match the whole name.
+- `--voices forget` takes a regular expression that must match the whole name. Changed on 2026-12-09 from an extended regular expression to a Python one, as `re.fullmatch` in `lib/voices.py` runs it, with case counting as it does for names everywhere else.
 - `speakers.txt` allows `#` comment lines, and extract writes an explanation at the top.
 - A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the directory and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` directory exits 0. It prints "Nothing to merge: there is no <dir>; N speakers have no name in <vtt>" when labels remain, and "Already merged: <vtt>" only when none remain.
 - More unknown names, in the same table: each unknown word (`unknown`, `speaker`, `person`, `guest`, `n/a`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand`; not `na`, `x` or `gast`, which are also real names), alone or followed by a number; a raw label such as `SPEAKER_01`; a run of only `?`, `.` or `-`; and digits only. They replace the shorter list in the previous decision.
@@ -263,9 +267,9 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
 4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and the near-tie hint `Ann|Bob (guess 0.62|0.58)`. Merge strips the marker and counts a name with a `|` as not named yet. Tests in `tests/prefill.zsh` and `tests/voices-match.zsh`.
 5. **Done: learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently, with the cap of 10. Tests in `tests/learn.zsh`: every row of the merge table above, a 2nd merge with a corrected name, the same merge twice, the cap, 2 merges at once, a merge interrupted by a signal, an unreadable library and no WhisperX.
-6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`. `rename` into an existing person applies the cap of 10 too. Tests per command, including `forget` with a regex that matches part of a name only, and a regex that matches nobody.
+6. **Done: library management.** `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, see "As built in build phase 6" above. `rename` into an existing person applies the cap of 10 too. Tests in `tests/manage.zsh`: each command and its errors, `off` in extract and merge, a `forget` regex that matches part of a name only and one that matches nobody, the name rules for NEW, 2 commands at once under the lock, and a symlinked library. The `-v` forms are in `tests/own-options.zsh`.
 7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.
-8. **Help and README**, including the privacy note and how to forget a person.
+8. **Help and README**, including the privacy note and how to forget a person. The `--voices` part, with how to forget a person, came with build phase 6.
 
 After build phase 7, repeat phase 0 with the real flow on the local recordings: the user checks that the guesses on a recording not yet seen are right. That check stays local.
 
