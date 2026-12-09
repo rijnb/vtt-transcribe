@@ -26,6 +26,15 @@ check "only ffmpeg missing, --no-diarize: reported all the same" '(( rc == 1 )) 
 HF_TOKEN= go -i a.mp3
 check "only the token missing" '(( rc == 1 )) && grep -q "^  HF_TOKEN is not set" err && ! grep -q "ffmpeg\|whisperx not" err && [[ ! -f $FAKE_HFLOG ]]'
 check "  the token hint has a comma before \"then run:\" (default model)" 'grep -q "speaker-diarization-community-1, then run: export HF_TOKEN" err'
+check "  and says --no-diarize is the way out" 'grep -q "^    Or use --no-diarize\.$" err'
+# -s extract refuses --no-diarize, so its messages do not suggest it.
+HF_TOKEN= go -i a.mp3 -s extract
+check "extract, no token: no --no-diarize advice" '(( rc == 1 )) && grep -q "^  HF_TOKEN is not set" err && ! grep -q -- "--no-diarize" err'
+FAKE_HF_RC=42 go -i a.mp3 -s extract
+check "extract, no access: no --no-diarize advice" '(( rc == 1 )) && grep -q "no access to pyannote/speaker-diarization-community-1; accept .* account$" err && ! grep -q -- "--no-diarize" err'
+FAKE_HF_RC=42 go -i a.mp3
+check "plain, no access: the --no-diarize advice" '(( rc == 1 )) && grep -q "no access to .* account, or use --no-diarize$" err'
+rm -rf -- a.mp3.vtt*(N)
 HF_TOKEN= go -i a.mp3 --diarize_model pyannote/speaker-diarization-3.1
 check "the token hint names the diarize model in use" '(( rc == 1 )) && grep -q "https://huggingface.co/pyannote/speaker-diarization-3.1" err'
 mkdir -p localmodel
@@ -39,9 +48,9 @@ rm -f a.mp3.vtt
 PATH=/usr/bin:/bin HF_TOKEN= go -i a.mp3 b.mp3
 check "batch: 1 report before the first file" '(( rc == 1 )) && (( $(grep -c "cannot start" err) == 1 )) && ! grep -q "^\[1/2\]" out'
 # the network check comes only after the tools pass
-FAKE_HF_RC=2 PATH=/usr/bin:/bin go -i a.mp3
+FAKE_HF_RC=42 PATH=/usr/bin:/bin go -i a.mp3
 check "the token access check runs only when everything is there" '(( rc == 1 )) && grep -q "cannot start, missing" err && ! grep -q "no access to" err && [[ ! -f $FAKE_HFLOG ]]'
-FAKE_HF_RC=2 go -i a.mp3
+FAKE_HF_RC=42 go -i a.mp3
 check "  and when it is, a refused token is reported" '(( rc == 1 )) && grep -q "no access to pyannote" err && [[ -f $FAKE_HFLOG ]]'
 # merge modes need none
 fresh n5m; : > a.mp3.vtt; mkdir a.mp3.vtt.speakers; print 'speaker 1: A' > a.mp3.vtt.speakers/speakers.txt

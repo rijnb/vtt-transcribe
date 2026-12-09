@@ -10,7 +10,7 @@ pre() {   # pre NAME ASSERT-ON-OUTPUT ENV... -- ARGS...
   sed 's/^/  | /' out | head -4
   check "$name: rc=1, before the loop, $want" "(( rc == 1 )) && ! grep -q '^\[1/3\]' out && grep -q '$want' out"
 }
-pre hf-access "no access to pyannote" FAKE_HF_RC=2 -- -i a.mp3 b.mp3 c.mp3
+pre hf-access "no access to pyannote" FAKE_HF_RC=42 -- -i a.mp3 b.mp3 c.mp3
 fresh g4unreach; : > a.mp3; : > b.mp3; rm -f $FAKE_HFLOG
 FAKE_HF_RC=1 $T -i a.mp3 b.mp3 </dev/null >out 2>&1; rc=$?
 check "hub out of reach: 1 warning, both files transcribed" '(( rc == 0 )) && (( $(grep -c "could not reach huggingface.co" out) == 1 )) && [[ -f a.mp3.vtt && -f b.mp3.vtt ]]'
@@ -24,6 +24,22 @@ n=$( [[ -f $FAKE_HFLOG ]] && wc -l < $FAKE_HFLOG || echo 0 )
 check "batch of 3: rc=0 and the access check ran once (ran: ${n// /})" '(( rc == 0 && n == 1 ))'
 rm -f $FAKE_HFLOG; $T -i a.mp3 b.mp3 --no-diarize --force </dev/null >out 2>&1; rc=$?
 check "--no-diarize: no access check" '(( rc == 0 )) && [[ ! -f $FAKE_HFLOG ]]'
+# WhisperX on Python 3.10, which it allows: -P is unknown there, so the script stops before it
+# runs any -P, with how to reinstall, and not with a false "no access" or "Unknown option: -P".
+for x in "" --no-diarize; do
+  fresh g4py$x; : > a.mp3; : > b.mp3; rm -f $FAKE_HFLOG
+  FAKE_PY_VERSION=3.10 $T -i a.mp3 b.mp3 ${=x} </dev/null >out 2>&1; rc=$?
+  sed "s/^/  | /" out
+  check "Python 3.10 ${x:-with diarization}: rc=1, needs 3.11, how to reinstall, nothing ran" \
+    '(( rc == 1 )) && grep -q "Python 3.10, and this script needs 3.11 or later" out && grep -q "uv tool install --python 3.12 whisperx" out && ! grep -q "no access\|Unknown option\|failed\|^\[1/2\]" out && [[ ! -f $FAKE_HFLOG && ! -e a.mp3.vtt ]]'
+done
+fresh g4py311; : > a.mp3
+FAKE_PY_VERSION=3.11 $T -i a.mp3 </dev/null >out 2>&1; rc=$?
+check "Python 3.11 is enough" '(( rc == 0 )) && [[ -f a.mp3.vtt ]]'
+# Python exits 2 by itself on a usage error: that is not the hub saying no.
+fresh g4rc2; : > a.mp3
+FAKE_HF_RC=2 $T -i a.mp3 </dev/null >out 2>&1; rc=$?
+check "the access check exiting 2 is not \"no access\"" '(( rc == 0 )) && ! grep -q "no access" out && [[ -f a.mp3.vtt ]]'
 fresh g4merge; print 'WEBVTT\n\n00:00.000 --> 00:01.000\n[SPEAKER_00]: x' > a.mp3.vtt; mkdir a.mp3.vtt.speakers; print 'speaker 1: Ann' > a.mp3.vtt.speakers/speakers.txt
 PATH=/usr/bin:/bin HF_TOKEN= $T -i a.mp3.vtt -s merge </dev/null >out 2>&1; rc=$?
 check "merge needs no WhisperX and no token" '(( rc == 0 ))'

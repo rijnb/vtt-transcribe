@@ -107,10 +107,10 @@
 # default), also abbreviated, and so are --version and --python-version (-V, -P), which would
 # print WhisperX's version and no transcript: run whisperx --version for that. The options of
 # this script take their value as the next argument, so --date=WHEN is an error, as is a bare --.
-# Transcribing needs whisperx (uv tool install --python 3.12 whisperx), ffmpeg (brew
-# install ffmpeg) and, with speaker separation, $HF_TOKEN. If any is missing, the script
-# lists all that are, with how to install each, and exits 1 before it does anything. A
-# merge needs none of them.
+# Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
+# whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
+# is missing, the script lists all that are, with how to install each, and exits 1 before
+# it does anything. A merge needs none of them.
 #
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
@@ -339,12 +339,14 @@ if [[ $MODE != merge* ]]; then
   fi
   command -v ffmpeg >/dev/null ||
     missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${nl}brew install ffmpeg")
+  alt=--no-diarize   # the way out without a token, but extract refuses it
+  [[ $MODE != extract ]] || alt=""
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
   if (( DIARIZE )) && [[ -z ${HF_TOKEN:-} ]]; then
     accept=""
     [[ -e $MODEL ]] || accept=", accept the conditions at${nl}https://huggingface.co/$MODEL"
     missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${nl}https://huggingface.co/settings/tokens$accept, \
-then run: export HF_TOKEN=<the token>${nl}Or use --no-diarize.")
+then run: export HF_TOKEN=<the token>${alt:+${nl}Or use $alt.}")
   fi
   if (( ${#missing} )); then
     warn "cannot start, missing:"
@@ -357,20 +359,27 @@ then run: export HF_TOKEN=<the token>${nl}Or use --no-diarize.")
     PY=$(head -n 1 "$WHISPERX")
     PY=${PY#\#!}
     [[ -x $PY && ${PY:t} == python* ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
+    # WhisperX installs on Python 3.10, which lacks -P (see CMD below); -I works there.
+    pyver=$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || pyver=""
+    [[ $pyver =~ '^([0-9]+)\.([0-9]+)$' ]] || die "cannot run WhisperX's Python, $PY"
+    (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) ||
+      die "WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with:" \
+        "uv tool install --python 3.12 whisperx"
     # A local copy of the model needs no access; a name goes into a Python string.
     if (( DIARIZE )) && [[ ! -e $MODEL ]]; then
       lit=${${MODEL//\\/\\\\}//\'/\\\'}
-      # Exit 2: the hub says no (a gated model is a RepositoryNotFoundError too). Any other
-      # failure, such as no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
+      # Exit 42: the hub says no (a gated model is a RepositoryNotFoundError too). Python
+      # itself never exits 42; it does exit 2, on a bad option. Any other failure, such as
+      # no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
       integer hf=0
       "$PY" -P -c "
 import sys
 from huggingface_hub import auth_check
 from huggingface_hub.errors import RepositoryNotFoundError
 try: auth_check('$lit')
-except RepositoryNotFoundError: sys.exit(2)" >/dev/null 2>&1 || hf=$?
-      (( hf != 2 )) || die "HF_TOKEN has no access to $MODEL;" \
-        "accept the model's conditions on huggingface.co with the token's account, or use --no-diarize"
+except RepositoryNotFoundError: sys.exit(42)" >/dev/null 2>&1 || hf=$?
+      (( hf != 42 )) || die "HF_TOKEN has no access to $MODEL;" \
+        "accept the model's conditions on huggingface.co with the token's account${alt:+, or use $alt}"
       (( hf == 0 )) || warn "could not reach huggingface.co to check HF_TOKEN's access to $MODEL;" \
         "going on with the models in the cache"
     fi

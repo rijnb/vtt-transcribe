@@ -29,7 +29,7 @@ WEBVTT - 2026-12-08
 ## Requirements
 
 - macOS and zsh.
-- WhisperX, installed with `uv tool install --python 3.12 whisperx`.
+- WhisperX on Python 3.11 or later, installed with `uv tool install --python 3.12 whisperx`. WhisperX itself installs on Python 3.10, which the script refuses: it says so and how to reinstall.
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no check. With `--no-diarize` you need no token.
 - `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, `-s extract` cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
 

@@ -1,10 +1,16 @@
 #!/bin/zsh -f
 # Stands in for WhisperX's Python.
-#   python -P -c CODE                  the HF access check: exits $FAKE_HF_RC (default 0)
+#   python -I -c CODE                  the version query: prints $FAKE_PY_VERSION (default 3.12)
+#   python -P -c CODE                  the HF access check: exits $FAKE_HF_RC (default 0; 42 is no access)
 #   python -P -c CODE FILE [args...]   WhisperX: writes $FAKE_VTT (or a 2-speaker VTT) to --output_dir
 # FAKE_MODE: fail (after transcribing), novtt, slow (sleeps FAKE_SLEEP s), sigint (dies by INT).
 # FAKE_DEVLOG: the device mode and PYTORCH_ENABLE_MPS_FALLBACK it was run with. FAKE_NOGPU=1: no GPU.
 # FAKE_STEP: seconds per progress step. FAKE_PIDFILE: own pid. FAKE_ARGV: argv, one per line.
+if [[ $1 == -I ]]; then print -r -- ${FAKE_PY_VERSION:-3.12}; exit 0; fi
+# Before Python 3.11 there is no -P.
+if [[ $1 == -P && ${FAKE_PY_VERSION:-3.12} == 3.<0-10> ]]; then
+  print -u2 "Unknown option: -P"; print -u2 "usage: python [option] ..."; exit 2
+fi
 shift 3
 if (( ! $# )); then
   [[ -n $FAKE_HFLOG ]] && print check >> $FAKE_HFLOG
