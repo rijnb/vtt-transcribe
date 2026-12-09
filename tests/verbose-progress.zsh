@@ -9,7 +9,6 @@ fresh n2v; : > a.mp3
 go --no-diarize -i a.mp3
 check "no --verbose: WhisperX output hidden" '(( rc == 0 )) && ! grep -q "Performing transcription" out err'
 rm -f a.mp3.vtt; go --no-diarize --verbose -i a.mp3
-rm -f a.mp3.vtt; go --no-diarize --verbose -i a.mp3
 check "--verbose: WhisperX output shown" '(( rc == 0 )) && grep -q "Performing transcription" out'
 rm -f a.mp3.vtt; go --no-diarize --verbose -i a.mp3
 check "--verbose is ours: WhisperX's own is not passed on" '! grep -qx -- --verbose $FAKE_ARGV'

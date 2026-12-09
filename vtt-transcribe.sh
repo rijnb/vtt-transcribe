@@ -699,7 +699,7 @@ fi
 
 VTTS=("$WORK"/*.vtt(N))
 if (( ${#VTTS} != 1 )); then
-  (( ! VERBOSE )) || { KEEP_WORK=0; die "no VTT written"; }   # -v writes no log to keep
+  (( ! VERBOSE )) || { KEEP_WORK=0; die "no VTT written"; }   # --verbose writes no log to keep
   die "no VTT written, see $LOG"
 fi
 VTT=$VTTS[1]   # relative cue times, which the clips are cut at
