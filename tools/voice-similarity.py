@@ -11,7 +11,6 @@ Reads only the given files and writes only to stdout. Problems go to stderr.
 """
 import argparse
 import json
-import os
 import sys
 from itertools import combinations
 
@@ -22,6 +21,10 @@ DIM = 256
 
 def short_id(rec, label):
     return f"r{rec}:{label.replace('SPEAKER_', 'S')}"
+
+
+def is_time(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and np.isfinite(x)
 
 
 def load(rec, path):
@@ -35,10 +38,21 @@ def load(rec, path):
         sys.exit(f"voice-similarity: {path}: no speaker_embeddings "
                  "(run whisperx with --diarize --speaker_embeddings --output_format json)")
     seconds = {}
-    for seg in data.get("segments", []):
+    segments = data.get("segments", [])
+    bad = not isinstance(segments, list)
+    for seg in [] if bad else segments:
+        if not isinstance(seg, dict):
+            bad = True
+            continue
         label, start, end = seg.get("speaker"), seg.get("start"), seg.get("end")
-        if label is not None and start is not None and end is not None:
-            seconds[label] = seconds.get(label, 0.0) + end - start
+        if label is None or start is None or end is None:
+            continue   # speech WhisperX gave no speaker or no times: normal, not counted
+        if not (isinstance(label, str) and is_time(start) and is_time(end)):
+            bad = True
+            continue
+        seconds[label] = seconds.get(label, 0.0) + end - start
+    if bad:
+        print(f"voice-similarity: {path}: some segments are not speaker/start/end entries, skipped", file=sys.stderr)
     speakers = []
     for label, vec in data["speaker_embeddings"].items():
         sid = short_id(rec, label)
@@ -46,7 +60,7 @@ def load(rec, path):
             v = np.asarray(vec, dtype=float)
         except (TypeError, ValueError):
             v = None
-        if v is None or v.shape != (DIM,) or not np.linalg.norm(v):
+        if v is None or v.shape != (DIM,) or not np.isfinite(v).all() or not np.linalg.norm(v):
             print(f"voice-similarity: {path}: {sid} skipped, no usable {DIM}-number vector", file=sys.stderr)
             continue
         speakers.append({"id": sid, "rec": rec, "seconds": seconds.get(label, 0.0), "vec": v / np.linalg.norm(v)})
@@ -71,7 +85,7 @@ def main():
     ap.add_argument("--tsv", action="store_true", help="print tab-separated rows instead of the report")
     args = ap.parse_args()
 
-    names = [os.path.basename(p) for p in args.files]
+    names = args.files
     everyone = []
     for rec, path in enumerate(args.files, 1):
         everyone += load(rec, path)
