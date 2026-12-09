@@ -63,8 +63,8 @@ A speaker's score for a person is the highest cosine similarity between the spea
 
 Voiceprints that come from the recording being matched don't count, see job 3 above. A speaker gets a name only when 3 conditions hold:
 
-1. Its score is at least the threshold `T`.
-2. It spoke at least `S` seconds in this recording.
+1. Its score is at least the threshold `T`. `T` is the lowest cosine similarity, between -1 and 1, that counts as "the same voice". A higher `T` gives fewer guesses and fewer wrong ones.
+2. It spoke at least `S` seconds in this recording. `S` is the minimum amount of speech a voiceprint must rest on. A speaker with only a few seconds gets a voiceprint too noisy to match or to learn from, so below `S` it gets neither.
 3. No other speaker in the same recording got that name. pyannote already decided that 2 speakers in 1 recording are different people, so names are assigned greedily from the highest score down, and each person is used at most once per recording.
 
 If 2 people score within a small margin of each other for 1 speaker, the line stays blank. A blank line costs 1 name. A wrong guess costs a wrong transcript.
@@ -76,13 +76,22 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 - `voiceprints.json`: per label, the vector and the seconds of speech.
 - `guesses.json`: per label, the guessed name and its score.
 
-`speakers.txt` shows each guess with a marker:
+`speakers.txt` starts with comment lines that explain how to use it, and shows each guess with a marker:
 
 ```
+# Listen to the clips "speaker N, clip M.mp3" in this folder and type each
+# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
+# A name followed by "(guess 0.84)" was filled in from earlier recordings, with
+# its similarity score. Listen to its clip: leave it if it is right, or replace it
+# with the right name. Leave a line blank for a speaker you don't know.
+# Then run: vtt-transcribe.sh -i meeting.mp3 -s merge
+# Lines that start with # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
 speaker 2:
 speaker 3: Bob (guess 0.79)
 ```
+
+A comment is a whole line whose first character, after any spaces, is `#`. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name. The user may add comment lines anywhere, and merge ignores them. This works without the voice library too, so it can be built first.
 
 Every speaker still gets its clips, guessed or not, so checking a guess means listening to a clip, not typing a name.
 
@@ -104,15 +113,35 @@ Hand edits to the VTT itself are not noticed. Only `speakers.txt` counts, which 
 
 ### Managing the library
 
-The user needs to see and clean up the library: list the people with their number of voiceprints, rename a person, and forget a person or 1 source. The option names are still open, see below.
+The option is `--voices MODE`, with `-v MODE` as its short form:
+
+| Command | Effect |
+|---|---|
+| `--voices learn` | The default. Extract pre-fills names from the library, and merge learns from the result. |
+| `--voices off` | Neither: extract writes blank names, and merge leaves the library alone. |
+| `--voices list` | Lists each person with the number of voiceprints and the date of the newest. |
+| `--voices rename OLD NEW` | Renames a person. If NEW exists, OLD's voiceprints join NEW's. |
+| `--voices forget REGEX` | Removes every person whose whole name matches the extended regular expression, and prints each removed name. The regex must match the whole name, so `Ann` removes Ann but not Joanne, and `'Ann.*'` removes both Ann and Anna. A regex that matches nobody is an error. |
+| `--voices trim` | Keeps only the newest voiceprint of each person. |
+
+`learn` and `off` go with `-s extract` and `-s merge`. `list`, `rename`, `forget` and `trim` are commands of their own, so they take no `-i` and no transcription options.
+
+A person keeps at most 10 voiceprints. When merge adds an 11th, it drops the oldest by `added` date. A voiceprint that merge moves to another person, as in job 1 above, counts toward its new owner.
+
+## Decisions
+
+Taken on 2026-12-09:
+
+- `--voices` with short form `-v`, and the modes in the table above. This changes the existing command line: `-v` means verbose today and becomes short for `--voices`. Only `--verbose` means verbose. Help, README and the tests that use `-v` change with it.
+- Pre-filling and learning are on by default, as `--voices learn`. `--voices off` turns both off.
+- `-s merge-keep-files` is `-s merge` and keeps the `.speakers` folder. It learns the same way.
+- At most 10 voiceprints per person, the oldest dropped first. `--voices trim` keeps only the newest per person.
+- `--voices forget` takes an extended regular expression that must match the whole name.
+- `speakers.txt` allows `#` comment lines, and extract writes an explanation at the top.
 
 ## Open decisions
 
 - The values of `T` and `S`. Phase 0 sets them from the local recordings. Do not guess them.
-- The command line for the library, for example `--voices list`, `--voices forget NAME` and `--voices rename OLD NEW`, in the style of `-s`.
-- Whether pre-filling and learning are on by default, or need an option such as `--voices learn`.
-- Whether `-s merge-keep-files` learns, like `-s merge`.
-- How many voiceprints per person to keep. All, or the most recent per distinct source type, with a cap.
 
 ## Phase 0: test the idea on local recordings
 
@@ -135,15 +164,16 @@ Record the result in this file as numbers and counts only, without names or file
 
 Each phase ends with its tests green on the branch and a commit. The test suite is `zsh -f tests/run.zsh`.
 
-1. **Voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` folder. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
-2. **Library and matching.** A Python part, run by WhisperX's own Python as the wrapper is now, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
-3. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
-4. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
-5. **Library management** with the chosen options. Tests per command.
-6. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.
-7. **Help and README**, including the privacy note and how to forget a person.
+1. **Comments in `speakers.txt`, and `-v` freed up.** This phase needs no voice library and can be built before phase 0 has results. Extract writes the comment header, and merge skips comment lines. `-v` stops meaning verbose: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
+2. **Voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` folder. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
+3. **Library and matching.** A Python part, run by WhisperX's own Python as the wrapper is now, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
+4. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
+5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
+6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, and the cap of 10 voiceprints per person. Tests per command, including `forget` with a regex that matches part of a name only, a regex that matches nobody, and an 11th voiceprint dropping the oldest.
+7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.
+8. **Help and README**, including the privacy note and how to forget a person.
 
-After phase 6, repeat phase 0 with the real flow on the local recordings: the user checks that the guesses on a recording not yet seen are right. That check stays local.
+After build phase 7, repeat phase 0 with the real flow on the local recordings: the user checks that the guesses on a recording not yet seen are right. That check stays local.
 
 ## Risks
 
