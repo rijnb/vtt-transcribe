@@ -35,9 +35,11 @@
 #   -s, --speakers MODE
 #                  put names on the speakers, in 2 steps:
 #                  extract   also write ./<FILE name>.vtt.speakers/ with up to 2 clips of
-#                            each speaker ("speaker 1, clip 1.mp3", ...), speakers.txt and
-#                            original.vtt, a copy of the VTT; type each name after its
-#                            colon in speakers.txt. Speaker N is the label SPEAKER_(N-1).
+#                            each speaker ("speaker 1, clip 1.mp3", ...), speakers.txt,
+#                            original.vtt, a copy of the VTT, and voiceprints.json, each
+#                            speaker's voiceprint and seconds of speech (biometric data: it
+#                            stays on your machine); type each name after its colon in
+#                            speakers.txt. Speaker N is the label SPEAKER_(N-1).
 #                            speakers.txt starts with comment lines that say how to use
 #                            it. A comment is a line whose first character, after any
 #                            spaces, is #; merge ignores it, and you can add your own
@@ -368,10 +370,16 @@ if [[ $MODE != merge* ]]; then
   fi
   command -v ffmpeg >/dev/null ||
     missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${nl}brew install ffmpeg")
-  [[ -f $LIB/whisperx_run.py ]] ||
-    missing+=("$LIB/whisperx_run.py not found. The script needs the lib/ directory of its repository next to it. \
+  libfiles=(whisperx_run.py)
+  [[ $MODE != extract ]] || libfiles+=(voices.py)
+  for lf in $libfiles; do
+    if [[ ! -f $LIB/$lf ]]; then
+      missing+=("$LIB/$lf not found. The script needs the lib/ directory of its repository next to it. \
 Install it by cloning the repository and linking the script, not by copying it:${nl}git clone https://github.com/rijnb/vtt-transcribe.git\
 ${nl}ln -s \"\$PWD/vtt-transcribe/vtt-transcribe.sh\" ~/bin/vtt-transcribe.sh")
+      break
+    fi
+  done
   alt=--no-diarize   # the way out without a token, but extract refuses it
   [[ $MODE != extract ]] || alt=""
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
@@ -572,6 +580,26 @@ cut_clips() {
   done <<< $plan
 }
 
+# Writes the speakers' voiceprints, from WhisperX's JSON in $WORK, to $WORK/speakers/voiceprints.json
+# (see lib/voices.py). The transcript and the clips matter more than the voiceprints, so a failure
+# here only warns.
+write_voiceprints() {
+  local -a jsons=("$WORK"/*.json(N))
+  local msgs line
+  integer rc=0
+  if (( ${#jsons} == 1 )); then
+    # voices.py says 1 problem per line, which become warnings. It exits 0 when it wrote the
+    # file, also if it left a speaker out.
+    msgs=$("$PY" -P "$LIB/voices.py" voiceprints "$jsons[1]" "$FILE" "$WORK/speakers/voiceprints.json" 2>&1) || rc=$?
+  else
+    msgs="WhisperX wrote no JSON"
+    rc=1
+  fi
+  for line in ${(f)msgs}; do warn "voiceprints: $line"; done
+  (( rc == 0 )) ||
+    warn "no voiceprints for $FILE; the transcript and the clips are fine, but this recording cannot be matched or learned from"
+}
+
 # Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
 # lower case against the whole name. Add more here. Also unknown: a number, a run of only
 # ?, . or -, and a raw label such as SPEAKER_01.
@@ -751,13 +779,17 @@ fi
 
 DIARIZE_ARGS=()
 if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
+# An extract also wants the speakers' voiceprints, which WhisperX writes into its JSON; "all" is
+# the only way to get that and the VTT from 1 run.
+FORMAT_ARGS=(--output_format vtt)
+if [[ $MODE == extract ]]; then FORMAT_ARGS=(--output_format all --speaker_embeddings); fi
 
 # lib/whisperx_run.py runs WhisperX's command line (see its header). Defaults come first: with
 # repeated options argparse keeps the last one, so EXTRA wins. -P keeps the current directory off
 # the module path.
 CMD=("$PY" -P "$LIB/whisperx_run.py" $DEVICE $$ "$FILE"
   --model large-v3
-  --output_dir "$WORK" --output_format vtt --print_progress True
+  --output_dir "$WORK" "${FORMAT_ARGS[@]}" --print_progress True
   "${DIARIZE_ARGS[@]}" "${EXTRA[@]}")
 
 # Python warnings (torchcodec/FFmpeg, std() degrees of freedom) are noise here; real errors still show.
@@ -929,6 +961,7 @@ print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
+    write_voiceprints
     # The VTT before any names, which --speakers merge starts from every time.
     cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||
       die "could not move the clips into $DIR"

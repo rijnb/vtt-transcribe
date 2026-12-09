@@ -3,7 +3,12 @@
 #   python -I -c CODE                  the version query: prints $FAKE_PY_VERSION (default 3.12)
 #   python -P -c CODE                  the HF access check: exits $FAKE_HF_RC (default 0; 42 is no access)
 #   python -P whisperx_run.py CHOICE PID FILE [args...]
-#                                      WhisperX: writes $FAKE_VTT (or a 2-speaker VTT) to --output_dir
+#                                      WhisperX: writes $FAKE_VTT (or a 2-speaker VTT) to --output_dir, and with
+#                                      --output_format json or all a JSON next to it; with --speaker_embeddings
+#                                      that has SPEAKER_00 and SPEAKER_01 with fixed vectors and 5.75 and 2.5 s
+#   python -P voices.py ...            the real lib/voices.py, run by $VTT_TEST_REAL_PY or the system python3
+# FAKE_EMB: the JSON's embeddings: none (no speaker_embeddings key), bad (SPEAKER_00 fine, SPEAKER_01 has 3
+# numbers), allbad (every vector has 3 numbers), nojson (no JSON written at all).
 # FAKE_MODE: fail (after transcribing), novtt, slow (sleeps FAKE_SLEEP s), sigint (dies by INT).
 # FAKE_DEVLOG: the device mode and PYTORCH_ENABLE_MPS_FALLBACK it was run with. FAKE_NOGPU=1: no GPU.
 # FAKE_STEP: seconds per progress step. FAKE_PIDFILE: own pid. FAKE_ARGV: argv, one per line.
@@ -12,6 +17,7 @@ if [[ $1 == -I ]]; then print -r -- ${FAKE_PY_VERSION:-3.12}; exit 0; fi
 if [[ $1 == -P && ${FAKE_PY_VERSION:-3.12} == 3.<0-10> ]]; then
   print -u2 "Unknown option: -P"; print -u2 "usage: python [option] ..."; exit 2
 fi
+if [[ ${2:t} == voices.py ]]; then exec ${VTT_TEST_REAL_PY:-/usr/bin/python3} "${@:2}"; fi   # no -P before 3.11
 if [[ $2 == -c ]]; then   # the HF access check
   [[ -n $FAKE_HFLOG ]] && print check >> $FAKE_HFLOG
   (( ${FAKE_HF_RC:-0} == 0 )) || { print -u2 "GatedRepoError: fake"; exit $FAKE_HF_RC; }
@@ -28,8 +34,13 @@ elif [[ $FAKE_NOGPU == 1 ]]; then
   [[ $dev == gpu ]] && exit 43   # the real wrapper does, too
   label=CPU
 fi
-in=$1; shift; out=.
-while (( $# )); do [[ $1 == --output_dir ]] && out=$2; shift; done
+in=$1; shift; out=.; fmt=vtt; emb=0
+while (( $# )); do
+  [[ $1 == --output_dir ]] && out=$2
+  [[ $1 == --output_format ]] && fmt=$2
+  [[ $1 == --speaker_embeddings ]] && emb=1
+  shift
+done
 st=${FAKE_STEP:-0}
 print "Device: $label"
 print "Performing transcription"
@@ -53,4 +64,17 @@ WEBVTT
 00:02.500 --> 00:05.000
 [SPEAKER_01]: hi there
 V
+fi
+if [[ $fmt == (json|all) && $FAKE_EMB != nojson ]]; then
+  # A vector of 256 numbers: the 1st speaker's is 1 + i/256, the 2nd's is alternately 1 and -1.
+  vec() { LC_ALL=C awk -v k=$1 -v n=${2:-256} 'BEGIN { for (i = 0; i < n; i++) printf "%s%s", (i ? "," : ""), (k == 0 ? 1 + i / 256 : (i % 2 ? -1 : 1)); }'; }
+  v1=$(vec 1); [[ $FAKE_EMB == bad || $FAKE_EMB == allbad ]] && v1=$(vec 1 3)
+  v0=$(vec 0); [[ $FAKE_EMB == allbad ]] && v0=$(vec 0 3)
+  e=""
+  (( emb )) && [[ $FAKE_EMB != none ]] && e=", \"speaker_embeddings\": {\"SPEAKER_00\": [$v0], \"SPEAKER_01\": [$v1]}"
+  print -r -- '{"language": "en", "segments": [
+    {"start": 0.0, "end": 2.5, "text": "a", "speaker": "SPEAKER_00"},
+    {"start": 2.5, "end": 5.0, "text": "b", "speaker": "SPEAKER_01"},
+    {"start": 6.0, "end": 9.25, "text": "c", "speaker": "SPEAKER_00"},
+    {"start": 9.5, "end": 10.0, "text": "no speaker"}]'$e'}' > $out/$b.json
 fi
