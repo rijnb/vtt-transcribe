@@ -14,7 +14,7 @@ WEBVTT
 [SPEAKER_01]: Sure. I sent the numbers last night.
 ```
 
-By default the cue times are clock times from the file's creation time. For a recording that started at 14:30 on 2026-12-08, and after you name the speakers, the same file reads:
+By default the cue times are clock times from when the recording started. For a recording that started at 14:30 on 2026-12-08, and after you name the speakers, the same file reads:
 
 ```
 WEBVTT - 2026-12-08
@@ -31,7 +31,7 @@ WEBVTT - 2026-12-08
 - macOS and zsh.
 - WhisperX, installed with `uv tool install --python 3.12 whisperx`.
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no check. With `--no-diarize` you need no token.
-- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, and `-s extract` cuts the clips with it.
+- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, `-s extract` cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
 
 If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) needs none of these.
 
@@ -57,7 +57,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 |---|---|
 | `-i FILE...`, `--input FILE...` | The files to transcribe. It takes every argument up to the next one that starts with `-`, so `-i *.mp3` works, and you can give it more than once. A file name that starts with `-` is given as `./-name`. |
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
-| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `relative` (or `none`) for times from 00:00. `auto` is the default. If the default `auto` cannot read a file's creation time, the script warns and uses `relative`. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
+| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for when the recording started, or `relative` (or `none`) for times from 00:00. `auto` is the default. It takes the `creation_time` tag of an m4a, mp4 or mov file, read with `ffprobe`, in local time. Without the tag it takes the file's birth time, but only if that is not later than its modification time. A copy or a download without the tag has the time it was copied as its birth time, so give `-d` for one. If neither can be used, the default `auto` warns and uses `relative`, and an explicit `-d auto` is an error. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
 | `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
@@ -76,7 +76,7 @@ One file:
 vtt-transcribe.sh -i meeting.mp3
 ```
 
-A folder of files, with relative cue times instead of the creation time:
+A folder of files, with relative cue times instead of clock times:
 
 ```sh
 vtt-transcribe.sh -i *.mp3 -d relative
@@ -84,7 +84,7 @@ vtt-transcribe.sh -i *.mp3 -d relative
 
 With more than 1 file, the script does each file in turn and prints `[2/5] file.mp3` before each one. A failed file does not stop the rest. At the end the script lists the failed files and exits 1. 2 files of the same name, such as `a/x.mp3` and `b/x.mp3`, are an error, as both would write `./x.mp3.vtt`. Names that differ only in case, such as `x.mp3` and `X.mp3`, count as the same, as the Mac file system ignores case.
 
-The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
+The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. A `.speakers` directory may also hold names you typed and did not merge yet, so for one the script says to run `-s merge` first. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
 
 Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143.
 
@@ -96,7 +96,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    vtt-transcribe.sh -i meeting.mp3 -s extract
    ```
 
-   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip is at most 10 seconds long. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
+   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip lasts 1 to 10 seconds. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
 
 2. Listen to the clips. Type each name after its colon in `speakers.txt`:
 
@@ -116,7 +116,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
    Some names mean something special:
 
-   - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `na`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `x`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand` and `gast`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names.
+   - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon` and `niemand`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names, and so are `Na`, `Gast` and `X`.
    - `Ann?` is a name you are unsure of. The VTT gets `[Ann?]` as typed, and the line counts as named. A word from the list above with a `?` after it, such as `unknown?`, is unknown.
    - `=3` is the same person as speaker 3, such as when 1 person was split into 2 speakers. `= 3` works too. Speaker 3 may itself be `=5`. The speaker gets what speaker 3 gets: a name, an uncertain name, unknown, or not named yet. A reference to a speaker that is not in the file, to the speaker itself, or in a circle is an error.
    - `=3?` is probably the same person as speaker 3. `=3 ?` works too. A name there becomes an uncertain name: if speaker 3 is `Ann`, this speaker gets `[Ann?]`. If speaker 3 is already `Ann?`, it stays `Ann?`, and unknown or not named yet stay as they are.
@@ -129,7 +129,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    vtt-transcribe.sh -i meeting.mp3 -s merge
    ```
 
-The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 4 speakers named, 1 uncertain, 1 unknown`. An uncertain name counts as named. If a speaker still has an empty name, or a label in the VTT has no line in `speakers.txt`, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that exits 0. It says the VTT is already merged, or, when unknown speakers left their labels, that there is nothing to merge and how many speakers have no name.
+Before it writes the VTT, the merge prints the names it reads as unknown, if there are any, such as `read as unknown: speaker 2 ("Guest"), speaker 4 ("?")`. The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 4 speakers named, 1 uncertain, 1 unknown`. An uncertain name counts as named. If a speaker still has an empty name, or a label in the VTT has no line in `speakers.txt`, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that exits 0. It says the VTT is already merged, or, when unknown speakers left their labels, that there is nothing to merge and how many speakers have no name.
 
 Each merge overwrites the VTT, so edit it by hand only once naming is done. The merge needs only the VTT and the `.speakers` directory, so you can move or delete the audio file before it.
 

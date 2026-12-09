@@ -16,10 +16,13 @@
 #   --no-diarize   skip speaker separation (no Hugging Face token needed)
 #   -d, --date WHEN
 #                  cue times are clock times from WHEN instead of from 00:00;
-#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time) or
-#                  relative (times from 00:00; none is the same). The default is auto; when
-#                  the creation time cannot be read, the default falls back to relative
-#                  with a warning, and an explicit auto is an error.
+#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (when the recording started) or
+#                  relative (times from 00:00; none is the same). The default is auto: the
+#                  creation_time tag of an m4a, mp4 or mov file, read with ffprobe, in local
+#                  time; else the file's birth time, if it is not later than its modification
+#                  time. A copy or a download without the tag has the time it was copied, so
+#                  give WHEN for one. When neither can be used, the default falls back to
+#                  relative with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   --verbose      show WhisperX's own output instead of a progress line
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
@@ -42,9 +45,9 @@
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
 #                                       whole name, any case: unknown, speaker, person,
-#                                       guest, n/a, na, none, nobody, anonymous, anon, unk,
-#                                       x, tbd, someone, onbekend, spreker, persoon, niemand
-#                                       and gast, each with or without a number after it
+#                                       guest, n/a, none, nobody, anonymous, anon, unk,
+#                                       tbd, someone, onbekend, spreker, persoon and
+#                                       niemand, each with or without a number after it
 #                                       ("guest 2"); a number alone; a run of only ?, . or -;
 #                                       and a label such as SPEAKER_01
 #                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
@@ -60,7 +63,8 @@
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
-#                            file, which may be gone by now, or the .vtt itself. Run it
+#                            file, which may be gone by now, or the .vtt itself. It first
+#                            prints the names it reads as unknown, if any. Run it
 #                            again after naming more speakers or correcting a name; exits
 #                            1 while a speaker has an empty name or has no line in
 #                            speakers.txt. A merge overwrites the VTT, so edit it by hand
@@ -247,10 +251,12 @@ if [[ $MODE != merge* ]]; then
     [[ -f $f ]] || die "no such file: $f (try --help)"
     (( ! FORCE )) || continue
     # Here, before the tools and the token are checked, so this needs no network. The VTT may
-    # hold names, and a .speakers directory would put its names on the new labels.
-    [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
+    # hold names, and a .speakers directory may hold typed names that are not merged yet, so
+    # it comes first: --force would remove them.
     [[ ! -e ./${f:t}.vtt.speakers ]] ||
-      die "./${f:t}.vtt.speakers exists; run --speakers merge on it, or use --force to remove it"
+      die "./${f:t}.vtt.speakers exists and may hold names you typed; merge them first with:" \
+        "${SCRIPT:t} -s merge -i ${(q+)f}, or use --force to remove it and overwrite ./${f:t}.vtt"
+    [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
   done
 fi
 
@@ -263,21 +269,39 @@ set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"
   START_DATE=$match[2]
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 }
+# Sets REPLY to the local time FILE's recording started, "YYYY-MM-DD HH:MM:SS", or fails.
+# First the creation_time tag (UTC) of an m4a, mp4 or mov file, which a copy keeps. Else the
+# birth time, as recorders create the file when recording starts; a copy gets a new one, so
+# a birth time later than the modification time is not the start.
+recording_start() {
+  local tag
+  local -a times
+  integer secs=0
+  if command -v ffprobe >/dev/null; then
+    tag=$(ffprobe -v error -show_entries format_tags=creation_time -of default=nw=1:nk=1 "$1" 2>/dev/null) || tag=""
+    if [[ $tag =~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})' ]]; then
+      TZ=UTC strftime -r -s secs '%Y-%m-%d %H:%M:%S' "$match[1] $match[2]" 2>/dev/null || secs=0
+    fi
+  fi
+  if (( secs <= 0 )); then
+    times=($(/usr/bin/stat -f '%B %m' "$1" 2>/dev/null)) || return 1
+    (( times[1] > 0 && times[1] <= times[2] )) || return 1
+    secs=$times[1]
+  fi
+  strftime -s REPLY '%F %T' $secs
+}
 if [[ $MODE != merge* ]]; then
   case ${WHEN:-auto} in
     relative|none) ;;
-    # A batch has this done in the run of each file. Birth time: recorders create the file
-    # when recording starts.
+    # A batch has this done in the run of each file.
     auto)
       if (( ${#FILES} == 1 )); then
-        integer birth
-        birth=$(/usr/bin/stat -f %B "$FILE" 2>/dev/null) || birth=0
-        if (( birth > 0 )); then
-          strftime -s WHEN '%F %T' $birth
-          set_start "$WHEN"
+        if recording_start "$FILE"; then
+          set_start "$REPLY"
         else
-          [[ -z $WHEN ]] || die "cannot read the creation time of $FILE; give --date HH:MM:SS or --date relative"
-          warn "cannot read the creation time of $FILE; using relative cue times"
+          [[ -z $WHEN ]] || die "cannot tell when $FILE was recorded;" \
+            "give -d \"YYYY-MM-DD HH:MM:SS\" or -d relative"
+          warn "cannot tell when $FILE was recorded; using relative cue times"
         fi
       fi ;;
     *) set_start "$WHEN" ;;
@@ -363,7 +387,7 @@ DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
 cleanup() {
   setopt local_options no_err_return
-  trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
+  trap '' INT TERM PIPE   # a second Ctrl-C, or a reader that has gone, must not cut it short
   # Waiting makes sure neither writes anything after the script has exited.
   if [[ -n $JOB ]]; then kill $JOB 2>/dev/null; wait $JOB 2>/dev/null; fi
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
@@ -378,6 +402,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# stdout to a reader that has gone, such as | head. Ignored first: on exit zsh writes stdout
+# again, and from a function another SIGPIPE would run this trap again, without end.
+trap 'trap "" PIPE; exit 141' PIPE
 
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
@@ -414,7 +441,7 @@ TIMING='^[0-9:.]+ --> [0-9:.]+( |$)'
 # One line per clip: speaker number, clip number, start seconds, duration seconds.
 # A turn is a run of cues with the same label; a speaker gets the 2 longest turns
 # (the earlier one on a tie; the second only if it lasts 1 s), numbered in time
-# order, each cut to 10 s at most.
+# order, each lasting 1 s at least (ffmpeg reads -t 0 as no limit) and 10 s at most.
 plan_clips() {
   # C locale: printf must write 0.291, not 0,291, which ffmpeg rejects.
   LC_ALL=C awk -v timing="$TIMING" '
@@ -448,7 +475,7 @@ plan_clips() {
           if (best && (r == 1 || len[best] >= 1)) pick[best] = 1
         }
         for (i = 1; i <= k; i++)
-          if (i in pick) printf "%d %d %.3f %.3f\n", n, ++c, st[i], (len[i] < 10 ? len[i] : 10)
+          if (i in pick) printf "%d %d %.3f %.3f\n", n, ++c, st[i], (len[i] < 1 ? 1 : len[i] < 10 ? len[i] : 10)
       }
     }' "$1"
 }
@@ -484,8 +511,8 @@ cut_clips() {
 # Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
 # lower case against the whole name. Add more here. Also unknown: a number, a run of only
 # ?, . or -, and a raw label such as SPEAKER_01.
-typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a na none nobody anonymous anon
-  unk x tbd someone onbekend spreker persoon niemand gast)
+typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a none nobody anonymous anon unk tbd someone
+  onbekend spreker persoon niemand)
 UNKNOWN_RE='^(('${(j:|:)UNKNOWN_WORDS}')([[:space:]]+[0-9]+)?|[0-9]+|\?+|\.+|-+|speaker_[0-9]+)$'
 
 # Sets REPLY to unknown, uncertain (a name that ends in ?, such as "Ann?") or named.
@@ -526,7 +553,7 @@ merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
   integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
-  local -a left chain counts
+  local -a left chain counts read_unknown
   local -A names unk
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
@@ -583,7 +610,7 @@ merge_speakers() {
     # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
     if (( unsure )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
     case $REPLY in
-      unknown) unknown+=1; unk[$n]=1; continue ;;
+      unknown) unknown+=1; unk[$n]=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
       uncertain) uncertain+=1 ;;
     esac
     named+=1
@@ -591,6 +618,8 @@ merge_speakers() {
     print -r -- "$n"$'\t'"$name" >> "$WORK/names"
   done
 
+  # Before the VTT is written: a real name read as unknown shows here.
+  (( ${#read_unknown} )) && print -r -- "read as unknown: ${(j:, :)read_unknown}"
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
   chmod $(/usr/bin/stat -f %Lp "$vtt") "$TMPVTT"

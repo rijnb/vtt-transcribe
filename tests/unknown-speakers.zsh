@@ -19,23 +19,30 @@ run() { $T -i a.mp3 -s ${1:-merge} >out 2>err; rc=$?; }
 
 # Each unknown name, with case and space variants, finishes the merge with the label kept.
 for u in '?' '??' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... .... - -- speaker Speaker person PERSON \
-  guest 'Unknown 2' 'speaker 3' 'Person 4' 'GUEST 1' 'n/a' NA none nobody anonymous anon unk x X tbd someone \
-  onbekend 'spreker 2' persoon niemand gast SPEAKER_01 speaker_17 'unknown?' 'Guest 2 ?'; do
+  guest 'Unknown 2' 'speaker 3' 'Person 4' 'GUEST 1' 'n/a' none nobody anonymous anon unk tbd someone \
+  onbekend 'spreker 2' persoon niemand SPEAKER_01 speaker_17 'unknown?' 'Guest 2 ?'; do
   setup u
   print -rl -- 'speaker 1: Ann' "speaker 2:$u" 'speaker 3: Bob' > $S
   run
   check "unknown name '$u': rc 0, label kept, folder deleted, 2 of 3 named, 1 unknown" \
-    '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "^\[Ann\]: " a.mp3.vtt && grep -q "^\[Bob\]: " a.mp3.vtt && [[ ! -e $D ]] && grep -q "2 of 3 speakers named, 1 unknown" out'
+    '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "^\[Ann\]: " a.mp3.vtt && grep -q "^\[Bob\]: " a.mp3.vtt && [[ ! -e $D ]] && grep -q "2 of 3 speakers named, 1 unknown" out && grep -q "^read as unknown: speaker 2 (\"" out'
 done
 
-# A name that only contains a marker word, or a digit, is a real name.
-for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' 'Ann=Bob' 'A=1'; do
+# A name that only contains a marker word, or a digit, is a real name. Na, Gast and X are names too.
+for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' 'Ann=Bob' 'A=1' Na NA Gast 'Gast 2' X x; do
   setup r
   print -rl -- "speaker 1: $r" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
   check "real name '$r': becomes the label, 3 of 3 named, no unknown" \
-    '(( rc == 0 )) && grep -qF "[$r]: one" a.mp3.vtt && ! grep -q SPEAKER_ a.mp3.vtt && grep -q "3 of 3 speakers named$" out'
+    '(( rc == 0 )) && grep -qF "[$r]: one" a.mp3.vtt && ! grep -q SPEAKER_ a.mp3.vtt && grep -q "3 of 3 speakers named$" out && ! grep -q "read as unknown" out'
 done
+
+# Before the VTT is written, merge says which typed names it read as unknown, as typed.
+setup ru
+print -rl -- 'speaker 1: Guest' 'speaker 2: Ann' 'speaker 3:   ?  ' > $S
+run
+check "read as unknown: 1 line on stdout, with the typed text, before the result" \
+  '(( rc == 0 )) && (( $(grep -c "^read as unknown" out) == 1 )) && [[ $(head -1 out) == "read as unknown: speaker 1 (\"Guest\"), speaker 3 (\"?\")" && $(sed -n 2p out) == Wrote:* ]]'
 
 # 1 unknown among named: the folder goes, rc 0.
 setup f
