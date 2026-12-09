@@ -8,7 +8,7 @@
 # It makes a 2-voice clip with `say` in a temporary directory (no audio is committed), then
 # runs the script on it: 3 short runs with --model tiny (the default device, --cpu, and
 # --no-diarize with an explicit date), and 1 run with the default model, large-v3:
-# --speakers extract, names typed in, then --speakers merge. It prints the device and the time
+# --speakers extract (which must also write voiceprints.json), names typed in, then --speakers merge. It prints the device and the time
 # of each run.
 zmodload zsh/datetime
 VTT_TEST_REAL=1   # keep the real PATH and HF_TOKEN
@@ -72,6 +72,8 @@ run large -s extract -d relative
 D=meeting.mp3.vtt.speakers
 check "default model, extract: clips, speakers.txt and original.vtt (speakers: $(grep -c '^speaker' $D/speakers.txt 2>/dev/null))" \
   '(( rc == 0 )) && [[ -f $D/original.vtt ]] && [[ -n $(print -l $D/speaker*clip*.mp3(N)) ]] && grep -q "^speaker 1:" $D/speakers.txt'
+check "extract: voiceprints.json has 2 labels with 256 numbers each and the SHA-256 of the clip" \
+  '"$REAL_PY" -c "import json,sys; d=json.load(open(sys.argv[1])); v=d[\"speakers\"]; sys.exit(not (d[\"version\"] == 1 and d[\"recording\"] == sys.argv[2] and len(v) == 2 and all(len(s[\"vector\"]) == 256 and s[\"seconds\"] > 0 for s in v.values())))" $D/voiceprints.json "sha256:$(shasum -a 256 $CLIP | cut -d" " -f1)"'
 integer n=0; while IFS= read -r l; do [[ $l == speaker* ]] || { print -r -- "$l"; continue }; n+=1; print -r -- "${l% }" "Name$n"; done < $D/speakers.txt > $W/names; mv $W/names $D/speakers.txt
 t0=$EPOCHREALTIME
 $T -i $CLIP -s merge >out 2>err; rc=$?

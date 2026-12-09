@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phase 1 is done and the other 7 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 and 2 are done and the other 6 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -63,7 +63,7 @@ The recording id is the SHA-256 of the audio file's contents. Together with the 
 2. **A renamed, moved or copied file is still the same recording.** A key based on the file path would give 1 voice 2 voiceprints after a rename.
 3. **A recording is never matched against itself.** Extracted again with `--force` after it was learned, its speakers would match their own voiceprints at a score near 1.0: a confident guess that proves nothing. Matching skips every voiceprint whose source is the recording being matched.
 
-The hash reveals nothing about the content. Its cost is 1 read of the whole file per extract, not measured yet, expected to be a few seconds for a few hundred MB. Cheaper keys fail: size plus modification time breaks on a copy or a re-save, and a hash of the transcript changes with every WhisperX or model change.
+The hash reveals nothing about the content. Its cost is 1 read of the whole file per extract: 0.1 s for 250 MB with the file in the cache (measured with hashlib in WhisperX's Python, which hashes at several GB/s on this machine). A cold read is limited by the disk, not by the hash. Cheaper keys fail: size plus modification time breaks on a copy or a re-save, and a hash of the transcript changes with every WhisperX or model change.
 
 The key assumes that WhisperX gives a recording the same labels on every run. That is not tested. If phase 0 shows the labels can change between runs, job 1 also has to match the voiceprints themselves, not only the labels.
 
@@ -85,8 +85,20 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 
 `-s extract` asks WhisperX for the voiceprints too. It writes 2 extra files into `./X.vtt.speakers/`:
 
-- `voiceprints.json`: per label, the vector and the seconds of speech.
+- `voiceprints.json`: per label, the vector and the seconds of speech. Built, see below.
 - `guesses.json`: per label, the guessed name and its score.
+
+`voiceprints.json` is written by `lib/voices.py` from the JSON that WhisperX writes next to the VTT (extract runs WhisperX with `--output_format all --speaker_embeddings`, and picks the 1 VTT). Format version 1, mode 600:
+
+```json
+{"version": 1,
+ "recording": "sha256:4f1c...",
+ "speakers": {"SPEAKER_00": {"seconds": 184.5, "vector": [0.047, 0.020, 0.432]}}}
+```
+
+`recording` is the SHA-256 of the audio file's contents, streamed. `seconds` is the sum of end minus start over the speaker's segments, and segments without a speaker or with bad times are not counted, as in `tools/voice-similarity.py`. A `vector` is 256 finite numbers with a norm above 0, as WhisperX gives them: a label without a usable vector is left out, with a warning. The file name of the audio is not stored: merge knows it from its own arguments. The file is moved into the `.speakers` directory with the clips, so a normal merge deletes it and `merge-keep-files` keeps it.
+
+If the file cannot be written (no `speaker_embeddings` in the JSON, no usable vector, a recording that cannot be read), extract still succeeds with the VTT, the clips and `speakers.txt`, and warns that this recording has no voiceprints. Such a recording cannot be matched or learned from later.
 
 `speakers.txt` starts with comment lines that explain how to use it, and shows each guess with a marker:
 
@@ -216,7 +228,7 @@ Found while listening: 1 clip of a confirmed speaker held several voices. Clips 
 Each phase ends with its tests green on the branch and a commit. The test suite is `zsh -f tests/run.zsh`.
 
 1. **Done: comments in `speakers.txt`, and `-v` freed up.** This phase needed no voice library. Extract writes the comment header, and merge skips comment lines. `-v` is refused: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
-2. **Voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
+2. **Done: voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
 3. **Library and matching.** A Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
 4. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
 5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
