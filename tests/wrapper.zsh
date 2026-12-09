@@ -37,4 +37,7 @@ run auto 0 1 --model large-v3 --compute_type float32 --language nl
 check "the defaults come right after the file, before the other options (the user's win)" '(( rc == 0 )) && [[ $av[2] == a.mp3 && $av[7] == --model && $av[-4] == --compute_type && $av[-3] == float32 ]] && [[ ${av[(i)--device]} -lt ${av[(i)--compute_type]} ]]'
 run auto 0 1
 check "argv[0] is whisperx and the choice is gone" '[[ $av[1] == whisperx && $av[2] == a.mp3 ]]'
-check "no GPU-only patch is left in the script" '! grep -q init_on_gpu $T && grep -q progress_callback $T'
+FAKE_DIARIZE=default run auto 0 0
+check "speaker separation progress is reported as \"Diarize progress: N%\"" '(( rc == 0 )) && grep -qx "Diarize progress: 25%" out'
+FAKE_DIARIZE=user run auto 0 0
+check "a progress callback of WhisperX's own wins" '(( rc == 0 )) && grep -qx "USER callback 25.0" out && ! grep -q "Diarize progress" out'

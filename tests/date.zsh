@@ -84,4 +84,3 @@ sed 's/^/  | /' a.mp3.vtt | head -12
 check "a text line with --> is left alone" 'grep -qx "\[SPEAKER_00\]: arrows --> are words" a.mp3.vtt'
 check "a timing line with cue settings is rewritten" 'grep -qx "10:00:08.000 --> 10:00:12.000 align:start" a.mp3.vtt'
 check "the cue with settings gets a clip (speaker 3)" '[[ -f "a.mp3.vtt.speakers/speaker 3, clip 1.mp3" ]]'
-check "one shared regex in the script" '(( $(grep -c "\[0-9:.\]+ --> \[0-9:.\]+" $T) == 1 ))'

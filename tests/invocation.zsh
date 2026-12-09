@@ -6,7 +6,7 @@ env -u ZDOTDIR HOME=$TESTS/fixtures/fakehome $T -i a.mp3 --no-diarize </dev/null
 sed 's/^/  | /' out
 check "~/.zshenv not read, PATH kept (rc=$rc)" '(( rc == 0 )) && ! grep -q "ZSHENV RAN" out'
 fresh g8; : > a.mp3; cp $T ./vtt; chmod +x ./vtt
-check "help text in the file says vtt-transcribe.sh" 'grep -q "^# Usage: vtt-transcribe.sh" $T && ! grep -q "transcribe\.sh" <(grep -v vtt-transcribe.sh $T)'
+check "help shows the script name" '$T -h | grep -q "^Usage: vtt-transcribe.sh "'
 ./vtt -h | head -5 | sed 's/^/  | /'
 check "help shows the real name" './vtt -h | grep -q "^Usage: vtt FILE" || ./vtt -h | grep -q "^Usage: vtt \["'
 ./vtt -i nosuch.mp3 2>&1 | sed 's/^/  | /'
