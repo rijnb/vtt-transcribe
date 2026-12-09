@@ -469,7 +469,7 @@ if (( ${#FILES} > 1 )); then
   exit 0
 fi
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/vtt-transcribe.XXXXXX") || die "cannot make a temporary directory in ${TMPDIR:-/tmp}"
+WORK=$(mktemp -d "${${TMPDIR:-/tmp}%/}/vtt-transcribe.XXXXXX") || die "cannot make a temporary directory in ${TMPDIR:-/tmp}"
 LOG="$WORK/whisperx.log"
 
 # A cue's timing line, "00:01.000 --> 00:04.500", maybe with cue settings after it.
@@ -912,10 +912,10 @@ integer rc=0
 wait $JOB || rc=$?
 JOB=""
 if (( rc )); then
+  if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""; fi
   # Exit 43 of the wrapper: --gpu without a GPU. A usage error, so no log and no tail.
   if (( rc == 43 )); then die "--gpu: no CUDA or Apple GPU (MPS) found"; fi
   (( ! VERBOSE )) || die "whisperx failed"
-  kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
   tail -n 30 "$LOG" >&2
   KEEP_WORK=1
   die "whisperx failed, full log: $LOG"
