@@ -96,7 +96,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    vtt-transcribe.sh -i meeting.mp3 -s extract
    ```
 
-   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip is at most 10 seconds long. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
+   The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip lasts 1 to 10 seconds. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names.
 
 2. Listen to the clips. Type each name after its colon in `speakers.txt`:
 

@@ -416,7 +416,7 @@ TIMING='^[0-9:.]+ --> [0-9:.]+( |$)'
 # One line per clip: speaker number, clip number, start seconds, duration seconds.
 # A turn is a run of cues with the same label; a speaker gets the 2 longest turns
 # (the earlier one on a tie; the second only if it lasts 1 s), numbered in time
-# order, each cut to 10 s at most.
+# order, each lasting 1 s at least (ffmpeg reads -t 0 as no limit) and 10 s at most.
 plan_clips() {
   # C locale: printf must write 0.291, not 0,291, which ffmpeg rejects.
   LC_ALL=C awk -v timing="$TIMING" '
@@ -450,7 +450,7 @@ plan_clips() {
           if (best && (r == 1 || len[best] >= 1)) pick[best] = 1
         }
         for (i = 1; i <= k; i++)
-          if (i in pick) printf "%d %d %.3f %.3f\n", n, ++c, st[i], (len[i] < 10 ? len[i] : 10)
+          if (i in pick) printf "%d %d %.3f %.3f\n", n, ++c, st[i], (len[i] < 1 ? 1 : len[i] < 10 ? len[i] : 10)
       }
     }' "$1"
 }
