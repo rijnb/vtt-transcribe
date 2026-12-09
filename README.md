@@ -179,7 +179,7 @@ A speaker is learned when its name is a real name and it has at least 10 seconds
 
 The library knows each voiceprint by its recording and label. So every merge first removes the voiceprints of this recording, then adds the ones it learns. Merging again after you correct a name moves the voiceprint to the right person, a name you change to `?`, `Anna?` or empty loses its voiceprint again, and the same merge twice leaves the same library. A merge that exits 1 because some speaker has no name yet still learns from the others. A person keeps at most 10 voiceprints. When a merge adds an 11th, the oldest of another recording goes, so the voices you just named stay. Only when 1 recording has more than 10 labels of 1 person do some of its own go: the ones with the least speech, then the highest speaker numbers. The merge then prints a line such as `Not kept: 2 voices (Anna), as a person keeps at most 10`, and the `Learned` line counts only the voiceprints the library holds.
 
-The library holds, for each person, the name and the voiceprints. A voiceprint is 256 numbers, the seconds of speech, the date it was added, the speaker label, and the SHA-256 of the audio file's contents. It holds no file names and no audio. Voiceprints are biometric data: the library stays on your machine, with mode 600 in a directory of mode 700. Do not share or commit it. Before you use it on other people's voices, check what your employer's privacy rules say. To remove 1 person, use `--voices forget`, see below. To undo all learning, delete `voices.json`. The next merge starts a new one. With `--voices off`, a merge learns nothing and an extract fills in no names.
+The library holds, for each person, the name and the voiceprints. A voiceprint is 256 numbers, the seconds of speech, the date it was added, the speaker label, and the SHA-256 of the audio file's contents. It holds no file names and no audio. Voiceprints are biometric data: the library stays on your machine, with mode 600 in a directory of mode 700. Do not share or commit it. Before you use it on other people's voices, check what your employer's privacy rules say. To remove 1 person, use `--voices forget`, see below. To undo all learning, delete `voices.json`. The next merge starts a new one. With `--voices off`, a merge learns nothing and an extract fills in no names. [Privacy of voiceprints](#privacy-of-voiceprints) says what else holds a voice.
 
 Learning runs with WhisperX's Python. Without WhisperX, or when the library cannot be read, the merge still writes the VTT, warns that nothing was learned and why, and leaves the library as it was. A recording extracted before `voiceprints.json` existed teaches nothing, without a warning. 2 merges at the same time wait for each other, and a merge that is stopped leaves the old library or the new one, never a part of one.
 
@@ -218,7 +218,7 @@ Forgot: Ann (1 voiceprint)
 Forgot: Anna (3 voiceprints)
 ```
 
-This is how to honor a request to delete someone's voice: `--voices forget` with their name removes every voiceprint of that person. Their name and voice can still be in a `.speakers` directory that you have not merged yet, in `voiceprints.json` there, and in the VTT files, so delete those too if the request covers them.
+This is how to honor a request to delete someone's voice: `--voices forget` with their name removes every voiceprint of that person from the library. Other places still hold the name or the voice, so delete those too if the request covers them. [Privacy of voiceprints](#privacy-of-voiceprints) lists them.
 
 `trim` keeps only the newest voiceprint of each person, by the date it was added, and of 2 on the same day the one added last. It says how many it removed.
 
@@ -228,6 +228,19 @@ Trimmed: 3 voiceprints removed; each person keeps only the newest
 ```
 
 A command that fails, such as a `rename` of a name that is not in the library or a library that cannot be read, exits 1 and leaves the library as it was. The commands write the library as a merge does, so a command and a merge at the same time wait for each other.
+
+### Privacy of voiceprints
+
+A voiceprint identifies a person, so it is biometric data about the people in your recordings. The script keeps it on your machine and sends it nowhere. It is in these places:
+
+- `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`, the voice library, with mode 600 in a directory of mode 700. An `XDG_CONFIG_HOME` that is not an absolute path counts as unset.
+- `voiceprints.json` in each `.speakers` directory, with mode 600, and `guesses.json` next to it, which holds names and scores. A merge deletes the directory. `-s merge-keep-files` and a merge that exits 1 keep it. The directory itself has the mode your `umask` gives it.
+- `--voices off` keeps a recording out of the library, but extract still writes `voiceprints.json`.
+- WhisperX's JSON, which holds the voiceprints too, in the `vtt-transcribe.XXXXXX` directory in `$TMPDIR` that a run keeps when it fails after WhisperX wrote the transcript.
+
+To remove 1 person, run `--voices forget` with their name. That removes the person from the library and nowhere else. A complete removal also deletes the `.speakers` directories that you have not merged or have kept, which hold clips and `voiceprints.json`. It deletes the temporary directories of failed runs too, and the VTT and audio files that have the name or the voice.
+
+To start over, delete `voices.json`. The next merge makes a new library, and extract fills in no names until then. Do not share or commit the library, a `.speakers` directory or a VTT of a real recording. Before you use the library on other people's voices, check what your employer's privacy rules say.
 
 ### Pass options to WhisperX
 
@@ -262,7 +275,7 @@ It prints PASS and FAIL per test file and in total, and exits 1 if a check faile
 Two runs are opt-in:
 
 - `zsh -f tests/run.zsh --pty` adds `signals-pty.zsh`, a real Ctrl-C on a pseudo-terminal. It takes about 40 seconds.
-- `zsh -f tests/e2e.zsh` runs the real WhisperX and ffmpeg on a 2-voice clip that it makes with `say`. It needs `HF_TOKEN`, downloads models the first time, takes about a minute afterwards, and prints the device and time of each run.
+- `zsh -f tests/e2e.zsh` runs the real WhisperX and ffmpeg on clips that it makes with `say`. It also runs the voice library on 2 recordings of the same 2 voices: it learns them from the first, checks that extract fills in the right name on each voice of the second, and checks that the real library under `~/.config` did not change. It needs `HF_TOKEN`, downloads models the first time, takes about 1.5 minutes afterwards, and prints the device, the guess scores and the time of each run.
 
 A few tests run WhisperX's own argparse and need it installed; without it they report SKIP.
 

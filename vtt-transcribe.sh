@@ -143,7 +143,8 @@
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
 #                  --force, --no-diarize or a WhisperX option.
 #   -v, --voices MODE
-#                  the voice library, ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json:
+#                  the voice library, ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json
+#                  (an XDG_CONFIG_HOME counts only as an absolute path):
 #                  learn     the default: -s extract fills in the names it recognizes, and
 #                            -s merge learns the names you typed
 #                  off       neither: extract leaves every name blank and writes no
@@ -169,6 +170,19 @@
 #                            asks you to delete their voice.
 #                  trim      keep only the newest voiceprint of each person
 #                  A command that fails leaves the library as it was.
+#                  Privacy: a voiceprint identifies a person, so it is biometric data. It stays
+#                  on your machine: in voices.json (mode 600, in a directory of mode 700) and
+#                  in the voiceprints.json of each .speakers directory (mode 600). A merge
+#                  deletes that directory, but -s merge-keep-files, and a merge that exits 1,
+#                  keep it. --voices off keeps a recording out of the library, and extract still
+#                  writes voiceprints.json. A run that fails after WhisperX wrote the
+#                  transcript keeps its vtt-transcribe.XXXXXX directory in $TMPDIR, and
+#                  WhisperX's JSON in it holds the voiceprints too.
+#                  --voices forget removes a person from the library and nowhere else. To remove
+#                  a person fully, also delete the .speakers directories you have not merged or
+#                  kept, which hold clips and voiceprints, the temporary directories of failed
+#                  runs, and the VTTs and audio files that have the name or the voice. To start
+#                  over, delete voices.json: the next merge makes a new one.
 #   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else

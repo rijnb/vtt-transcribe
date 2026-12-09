@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 6 are done and the other 2 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. All 8 build phases are done. What is left is the check on the local recordings, after build phase 7. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -25,6 +25,8 @@ The speaker flow has 2 steps. `-s extract` transcribes and writes `./X.vtt.speak
 - A blank name is not named yet: merge exits 1 and keeps the directory.
 
 `-v` is short for `--voices`, and `--verbose` is the only way to ask for WhisperX's output.
+
+The voice library works end to end, and generated speech proves it. Extract writes `voiceprints.json` and, with a library, pre-fills names as `Ann (guess 0.84)`, or `Ann|Bob (guess 0.62|0.58)` for a near tie, and writes `guesses.json`. Merge strips the marker, learns the names you kept or typed into `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`, and reports `Learned`, `Corrected`, `Removed from the library` and `Not kept` lines. `--voices learn|off|list|rename|forget|trim` manages it. The help and the README have a privacy section: voiceprints are biometric data, stay local, and `--voices forget` removes a person from the library only. What is not built or checked is the run on real recordings, which stays local.
 
 `tools/voice-similarity.py` exists, with its own tests, see phase 0 below. A first phase-0 run on local recordings exists too. It stays local, and this file records nothing from it until the user's listening verdicts are in. `T` and `S` stay open until then.
 
@@ -268,8 +270,8 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and the near-tie hint `Ann|Bob (guess 0.62|0.58)`. Merge strips the marker and counts a name with a `|` as not named yet. Tests in `tests/prefill.zsh` and `tests/voices-match.zsh`.
 5. **Done: learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently, with the cap of 10. Tests in `tests/learn.zsh`: every row of the merge table above, a 2nd merge with a corrected name, the same merge twice, the cap, 2 merges at once, a merge interrupted by a signal, an unreadable library and no WhisperX.
 6. **Done: library management.** `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, see "As built in build phase 6" above. `rename` into an existing person applies the cap of 10 too. Tests in `tests/manage.zsh`: each command and its errors, `off` in extract and merge, a `forget` regex that matches part of a name only and one that matches nobody, the name rules for NEW, 2 commands at once under the lock, and a symlinked library. The `-v` forms are in `tests/own-options.zsh`.
-7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.
-8. **Help and README**, including the privacy note and how to forget a person. The `--voices` part, with how to forget a person, came with build phase 6.
+7. **Done: end to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices (Samantha and Daniel) in a different order and with other sentences, each voice speaking about 20 s. Extract, name and merge the 1st: `Learned: 2 voices`, and `--voices list` shows both with 1 voiceprint. Extract the 2nd: both names are pre-filled on the right voices, proved by the words of each voice's sentences in that speaker's cues. On 2026-12-09 the scores were 0.98 and 0.97. Merges as extracted give each person 2 voiceprints, a 2nd merge leaves the library byte-identical, and `--voices off` gives blank names and no `guesses.json`. The round trip has its own `XDG_CONFIG_HOME`, and the test checks that `~/.config/vtt-transcribe` did not change. The whole e2e takes about 85 s with `--model tiny` for the round trip.
+8. **Done: help and README.** The privacy note is in both: where voiceprints are, their modes, how to forget a person, and what still holds them after `--voices forget` (`.speakers` directories not merged or kept, the temporary directory of a failed run, VTTs and audio). The README has a section "Privacy of voiceprints", and the help has a paragraph with the same facts. `--voices off`, the guess marker, the tie hint, the learning report lines, the library location with `XDG_CONFIG_HOME` as an absolute path only, and deleting `voices.json` to start over were there from build phases 4 to 6 and were checked against the code.
 
 After build phase 7, repeat phase 0 with the real flow on the local recordings: the user checks that the guesses on a recording not yet seen are right. That check stays local.
 
