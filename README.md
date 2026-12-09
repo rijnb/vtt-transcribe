@@ -58,7 +58,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `-i FILE...`, `--input FILE...` | The files to transcribe. It takes every argument up to the next one that starts with `-`, so `-i *.mp3` works, and you can give it more than once. A file name that starts with `-` is given as `./-name`. |
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
 | `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `relative` (or `none`) for times from 00:00. `auto` is the default. If the default `auto` cannot read a file's creation time, the script warns and uses `relative`. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
-| `-v`, `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. |
+| `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
 | `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, and `original.vtt`, a copy of the VTT. It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, or the `.vtt` itself. |
@@ -101,9 +101,16 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 2. Listen to the clips. Type each name after its colon in `speakers.txt`:
 
    ```
+   # Listen to the clips "speaker N, clip M.mp3" in this folder and type each
+   # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
+   # Leave a line blank for a speaker you don't know.
+   # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
+   # Lines that start with # are comments and are ignored.
    speaker 1: Anna
    speaker 2: Pieter
    ```
+
+   The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name.
 
 3. Merge the names into the VTT:
 
@@ -122,7 +129,7 @@ vtt-transcribe.sh -s extract -i *.mp3
 vtt-transcribe.sh -s merge -i *.mp3
 ```
 
-A merge takes no transcription options, so `-d`, `-v`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
+A merge takes no transcription options, so `-d`, `--verbose`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
 
 ### Pass options to WhisperX
 
@@ -140,7 +147,7 @@ The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_form
 
 On a terminal, the script shows each step on its own line and redraws the lines every second. A done step shows its time. The current step shows its percentage, an estimate of the time left, and the time so far. The steps are loading models, transcribing, aligning words, and, with speaker separation, 2 steps that identify the speakers. When standard error is not a terminal, the script prints 1 line as each step starts.
 
-If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `-v` the WhisperX output goes straight to the terminal and no log is kept.
+If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory. The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept.
 
 Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
 

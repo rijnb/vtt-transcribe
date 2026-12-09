@@ -19,9 +19,9 @@ sig() {
   alive && kill $(<$FAKE_PIDFILE)
 }
 sig term TERM pid -i a.mp3
-sig term-v TERM pid -i a.mp3 -v
+sig term-v TERM pid -i a.mp3 --verbose
 sig ctrlc INT pgrp -i a.mp3
-sig ctrlc-v INT pgrp -i a.mp3 -v
+sig ctrlc-v INT pgrp -i a.mp3 --verbose
 sig batch-term TERM pid -i a.mp3 b.mp3
 sig batch-ctrlc INT pgrp -i a.mp3 b.mp3
 # The monitor's interruptible sleep: how long a finished run waits for it (was up to 1 s).

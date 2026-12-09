@@ -21,7 +21,7 @@
 #                  the creation time cannot be read, the default falls back to relative
 #                  with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
-#   -v, --verbose  show WhisperX's own output instead of a progress line
+#   --verbose      show WhisperX's own output instead of a progress line
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
 #                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
 #                  otherwise the CPU; --gpu without a GPU is an error. They exclude each other.
@@ -34,6 +34,10 @@
 #                            each speaker ("speaker 1, clip 1.mp3", ...), speakers.txt and
 #                            original.vtt, a copy of the VTT; type each name after its
 #                            colon in speakers.txt. Speaker N is the label SPEAKER_(N-1).
+#                            speakers.txt starts with comment lines that say how to use
+#                            it. A comment is a line whose first character, after any
+#                            spaces, is #; merge ignores it, and you can add your own
+#                            anywhere. A # inside a name is part of the name.
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
@@ -44,7 +48,7 @@
 #                            has a name, the .speakers directory is deleted.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
-#                  A merge takes no transcription options: not -d, -v, --cpu, --gpu,
+#                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
 #                  --force, --no-diarize or a WhisperX option.
 #   -h, --help     show this help
 #
@@ -88,7 +92,7 @@
 # goes on with the models in the cache.
 #
 # If WhisperX fails, its full log is kept in a temporary directory whose path is printed
-# (not with -v, where WhisperX writes to the terminal).
+# (not with --verbose, where WhisperX writes to the terminal).
 
 setopt err_return pipe_fail
 
@@ -132,6 +136,7 @@ check_reserved() {
   # This script's own options take their value as the next argument, or none.
   case $1 in
     --) die "--: put input files after -i; a name that starts with - is given as ./-name" ;;
+    -v) die "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" ;;
     --date=*|--speakers=*|--input=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
     --verbose=*|--cpu=*|--gpu=*|--force=*|--no-diarize=*) die "$1: $stem takes no value" ;;
   esac
@@ -193,7 +198,7 @@ while (( $# )); do
       WHEN=$2
       TRANSCRIBE_OPTS+=($1)
       OPTS+=("$2"); shift ;;
-    -v|--verbose) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
+    --verbose) VERBOSE=1; TRANSCRIBE_OPTS+=($1) ;;
     --no-diarize) DIARIZE=0; TRANSCRIBE_OPTS+=($1) ;;
     --force) FORCE=1; TRANSCRIBE_OPTS+=($1) ;;
     --cpu|--gpu)
@@ -433,6 +438,12 @@ cut_clips() {
   plan=$(plan_clips "$1")
   [[ -n $plan ]] || return 0
   mkdir "$stage"
+  print -rl -- \
+    '# Listen to the clips "speaker N, clip M.mp3" in this folder and type each' \
+    "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
+    "# Leave a line blank for a speaker you don't know." \
+    "# Then run: ${SCRIPT:t} -s merge -i ${(q-)FILE}" \
+    '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
     # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
     ffmpeg -nostdin -v error -ss $start -t $dur -i "$FILE" -vn -c:a libmp3lame -q:a 4 \
@@ -469,7 +480,7 @@ merge_speakers() {
   : > "$WORK/names"
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
-    [[ $line =~ '^[[:space:]]*$' ]] && continue
+    [[ $line =~ '^[[:space:]]*($|#)' ]] && continue   # blank or comment; a # after the colon is part of a name
     [[ $line =~ '^[[:space:]]*speaker[[:space:]]+([0-9]+):[[:space:]]*(.*)$' ]] ||
       die "$dir/speakers.txt: want \"speaker N: name\", got: $line"
     n=$(( 10#$match[1] ))
