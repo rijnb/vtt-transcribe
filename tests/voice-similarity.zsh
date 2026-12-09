@@ -1,0 +1,65 @@
+#!/bin/zsh -f
+# tools/voice-similarity.py ranks the voiceprints of WhisperX JSON files by cosine similarity.
+# The JSON is made up here: vectors in the first 2 of 256 dimensions, so every score is known.
+source ${0:A:h}/lib.zsh
+real_py_or_skip "voice-similarity.py" || exit 0
+TOOL=$ROOT/tools/voice-similarity.py
+fresh v1
+"$REAL_PY" - <<'PY'
+import json
+def vec(x, y, n=256):
+    return [x, y] + [0.0] * (n - 2)
+def seg(label, start, end):
+    return {"speaker": label, "start": start, "end": end, "text": "x"}
+# r1: S00 = (1,0) for 30 s, S01 = (0,1) for 20 s: orthogonal, cosine 0. S02 has a vector of 3 numbers.
+json.dump({"segments": [seg("SPEAKER_00", 0, 10), seg("SPEAKER_01", 10, 30), seg("SPEAKER_00", 30, 50),
+                        seg("SPEAKER_02", 50, 52)],
+           "speaker_embeddings": {"SPEAKER_00": vec(1, 0), "SPEAKER_01": vec(0, 1), "SPEAKER_02": [1, 2, 3]}},
+          open("a.json", "w"))
+# r2: S00 = (0.1,1) for 25 s, S01 = (1,0.3) for 5 s. S02 spoke but has no vector.
+json.dump({"segments": [seg("SPEAKER_00", 0, 25), seg("SPEAKER_01", 25, 30), seg("SPEAKER_02", 30, 33)],
+           "speaker_embeddings": {"SPEAKER_00": vec(0.1, 1), "SPEAKER_01": vec(1, 0.3)}},
+          open("b.json", "w"))
+json.dump({"segments": [], "language": "en"}, open("novec.json", "w"))
+PY
+run() { "$REAL_PY" $TOOL "$@" > out 2> err; rc=$?; }
+# section N: the lines of 1 report section, 1 line per pair as "score first second"
+section() { awk -v h="$1" '/^$/ {on=0} on {print $1, $2, $5} $0 ~ "^" h {on=1}' out | sed 's/ *$//'; }
+
+run a.json b.json
+check "exits 0" '(( rc == 0 ))'
+check "speaker seconds are the sum of the segments" 'grep -q "^  r1:S00 *30.0 s" out && grep -q "^  r1:S01 *20.0 s" out && grep -q "^  r2:S01 *5.0 s" out'
+check "recording legend" 'grep -q "^  r1  a.json" out && grep -q "^  r2  b.json" out'
+check "cross pairs sorted high to low" '[[ $(section Cross) == "0.995 r1:S01 r2:S00
+0.958 r1:S00 r2:S01
+0.287 r1:S01 r2:S01
+0.100 r1:S00 r2:S00" ]]'
+check "same-recording pairs listed, highest first" '[[ $(section Same) == "0.381 r2:S00 r2:S01
+0.000 r1:S00 r1:S01" ]]'
+check "summary: highest same-recording score and the cross pairs above it" \
+  'grep -q "^Summary: highest same-recording score 0.381; 2 of 4 cross-recording pairs score above it" out'
+check "a vector of the wrong length and a missing vector are reported and skipped" \
+  'grep -q "r1:S02 skipped" err && ! section Cross | grep -q S02 && ! section Same | grep -q S02'
+
+run --min-seconds 10 a.json b.json
+check "--min-seconds drops short speakers from the pairs" \
+  '[[ $(section Cross) == "0.995 r1:S01 r2:S00
+0.100 r1:S00 r2:S00" ]] && [[ $(section Same) == "0.000 r1:S00 r1:S01" ]]'
+check "--min-seconds keeps them in the speaker list" 'grep -q "^  r2:S01 .*below --min-seconds" out'
+check "--min-seconds summary" 'grep -q "^Summary: highest same-recording score 0.000; 2 of 2" out'
+
+run --tsv a.json b.json
+check "--tsv header and 1 row per pair" \
+  '[[ $(head -1 out) == $'"'"'kind\tscore\tspeaker_a\tseconds_a\tspeaker_b\tseconds_b\trecording_a\trecording_b'"'"' ]] && (( $(wc -l < out) == 7 ))'
+check "--tsv rows are sorted and tab-separated" \
+  '[[ $(sed -n 2p out) == $'"'"'cross\t0.9950\tr1:S01\t20.0\tr2:S00\t25.0\ta.json\tb.json'"'"' ]] && [[ $(grep -c "^same" out) == 2 ]]'
+check "--tsv with --min-seconds" '"$REAL_PY" $TOOL --tsv --min-seconds 10 a.json b.json 2>/dev/null | grep -vc "^kind" | grep -qx 3'
+
+run a.json novec.json
+check "a JSON without speaker_embeddings is an error naming the file" '(( rc != 0 )) && grep -q "novec.json: no speaker_embeddings" err && [[ ! -s out ]]'
+run nothere.json
+check "a missing file is an error naming the file" '(( rc != 0 )) && grep -q "nothere.json" err'
+run
+check "no file is a usage error" '(( rc == 2 )) && grep -q "usage:" err'
+run a.json
+check "1 recording: no cross pairs" 'section Cross | grep -qx none && grep -q "^Summary: highest same-recording score 0.000; 0 of 0" out'
