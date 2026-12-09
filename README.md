@@ -234,7 +234,7 @@ A command that fails, such as a `rename` of a name that is not in the library or
 A voiceprint identifies a person, so it is biometric data about the people in your recordings. The script keeps it on your machine and sends it nowhere. It is in these places:
 
 - `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`, the voice library, with mode 600 in a directory of mode 700. An `XDG_CONFIG_HOME` that is not an absolute path counts as unset.
-- `voiceprints.json` in each `.speakers` directory, with mode 600, and `guesses.json` next to it, which holds names and scores. A merge deletes the directory. `-s merge-keep-files` and a merge that exits 1 keep it. The directory itself has the mode your `umask` gives it.
+- `voiceprints.json` in each `.speakers` directory, with mode 600, and `guesses.json` next to it, which holds names and scores. A merge deletes the directory. `-s merge-keep-files` and a merge that exits 1 keep it. The directory itself has mode 700, whatever your `umask` is.
 - WhisperX's JSON, which holds the voiceprints too, in the `vtt-transcribe.XXXXXX` directory in `$TMPDIR` that a run keeps when it fails after WhisperX wrote the transcript.
 
 An extract with `--voices off` writes no `voiceprints.json`, so that recording stays out of the library, also when you merge it later without `--voices off`.

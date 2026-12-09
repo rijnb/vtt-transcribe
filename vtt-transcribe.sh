@@ -174,10 +174,11 @@
 #                  A command that fails leaves the library as it was.
 #                  Privacy: a voiceprint identifies a person, so it is biometric data. It stays
 #                  on your machine: in voices.json (mode 600, in a directory of mode 700) and
-#                  in the voiceprints.json of each .speakers directory (mode 600). A merge
-#                  deletes that directory, but -s merge-keep-files, and a merge that exits 1,
-#                  keep it. An extract with --voices off writes no voiceprints.json, so that
-#                  recording stays out of the library, also on a later merge. A run that fails after WhisperX wrote the
+#                  in the voiceprints.json of each .speakers directory (mode 600, in a
+#                  directory of mode 700). A merge deletes that directory, but -s
+#                  merge-keep-files, and a merge that exits 1, keep it. An extract with
+#                  --voices off writes no voiceprints.json, so that recording stays out of the
+#                  library, also on a later merge. A run that fails after WhisperX wrote the
 #                  transcript keeps its vtt-transcribe.XXXXXX directory in $TMPDIR, and
 #                  WhisperX's JSON in it holds the voiceprints too.
 #                  --voices forget removes a person from the library and nowhere else. To remove
@@ -785,7 +786,7 @@ cut_clips() {
   local plan stage="$WORK/speakers" spk k start dur last=""
   plan=$(plan_clips "$1")
   [[ -n $plan ]] || return 0
-  mkdir "$stage"
+  mkdir -m 700 "$stage"
   while read -r spk k start dur; do
     # -ss before -i seeks in the input; -nostdin keeps ffmpeg off the loop's input.
     ffmpeg -nostdin -v error -ss $start -t $dur -i "$FILE" -vn -c:a libmp3lame -q:a 4 \
@@ -1129,9 +1130,10 @@ elif [[ $MODE == set-date ]]; then
 fi
 
 # mkdir claims the directory: of 2 runs of the same file only 1 gets past here. With
-# --force the earlier directory stays until the new VTT is written, and is claimed then.
+# --force the earlier directory stays until the new VTT is written, and is claimed then. Mode
+# 700, whatever the umask: it holds voiceprints and clips of people's voices.
 if [[ $MODE == extract ]] && (( ! FORCE )); then
-  mkdir "$DIR" 2>/dev/null || die "$DIR exists; another run of ${FILE} may be busy with it"
+  mkdir -m 700 "$DIR" 2>/dev/null || die "$DIR exists; another run of ${FILE} may be busy with it"
   CLAIMED=1
 fi
 
@@ -1306,7 +1308,7 @@ KEEP_WORK=0
 # The earlier names were for the transcript just replaced, so they go now, even if cutting the clips fails.
 if (( FORCE )); then
   rm -rf "$DIR" || warn "could not remove $DIR"
-  if [[ $MODE == extract ]]; then mkdir "$DIR" || die "could not make $DIR"; CLAIMED=1; fi
+  if [[ $MODE == extract ]]; then mkdir -m 700 "$DIR" || die "could not make $DIR"; CLAIMED=1; fi
 fi
 print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then

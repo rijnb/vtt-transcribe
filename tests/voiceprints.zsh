@@ -17,6 +17,15 @@ check "extract: exactly 1 VTT, clips and speakers.txt as before" \
 check "extract: no other WhisperX output (srt, txt, tsv, the JSON itself) leaks out of the work directory" \
   '[[ -z $(print -l *.json(N) *.srt(N) *.txt(N) *.tsv(N) $D/*.srt(N) $D/*.tsv(N)) && $(print -l $D/*.json) == $D/voiceprints.json ]]'
 check "voiceprints.json is in the .speakers directory, mode 600" '[[ -f $D/voiceprints.json && $(/usr/bin/stat -f %Lp $D/voiceprints.json) == 600 ]]'
+# The .speakers directory holds voiceprints and clips: mode 700 whatever the umask, also when
+# --force makes it again.
+fresh vp1m; print -r -- "some audio, 2 voices" > a.mp3
+(umask 022; go -s extract -i a.mp3 -d relative; print $rc > rc)
+check "extract with umask 022: the .speakers directory is mode 700" '(( $(<rc) == 0 )) && [[ $(/usr/bin/stat -f %Lp $D) == 700 ]]'
+chmod 755 $D
+(umask 022; go -s extract -i a.mp3 -d relative --force; print $rc > rc)
+check "extract --force with umask 022: the new .speakers directory is mode 700" '(( $(<rc) == 0 )) && [[ $(/usr/bin/stat -f %Lp $D) == 700 ]]'
+cd $W/vp1
 check "voiceprints.json: version 1, labels, seconds" \
   '[[ $(json "d[\"version\"]") == 1 && $(json "\",\".join(sorted(d[\"speakers\"]))") == SPEAKER_00,SPEAKER_01 && $(json "d[\"speakers\"][\"SPEAKER_00\"][\"seconds\"]") == 5.75 && $(json "d[\"speakers\"][\"SPEAKER_01\"][\"seconds\"]") == 2.5 ]]'
 check "voiceprints.json: 256 numbers per label, the fixed vectors" \
