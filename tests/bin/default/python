@@ -19,7 +19,7 @@ if (( ! $# )); then
 fi
 [[ -n $FAKE_PIDFILE ]] && print $$ > $FAKE_PIDFILE
 [[ -n $FAKE_ARGV ]] && print -rl -- "${@:2}" > $FAKE_ARGV
-dev=$1; shift   # the device mode: auto, cpu or gpu
+dev=$1; shift 2   # the device mode, auto, cpu or gpu, and the script pid
 [[ -n $FAKE_DEVLOG ]] && print -r -- "$dev $PYTORCH_ENABLE_MPS_FALLBACK" >> $FAKE_DEVLOG
 label="GPU: mps"   # what the real wrapper decides; FAKE_NOGPU=1: this machine has no GPU
 if [[ $dev == cpu ]]; then label=CPU

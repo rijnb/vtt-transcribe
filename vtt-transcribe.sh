@@ -413,6 +413,7 @@ fi
 
 JOB=""       # the background run the script waits for: WhisperX, or one file of a batch
 MONITOR=""   # the progress lines
+WATCHER=""   # ends this run when the batch run that started it has gone
 WORK=""
 KEEP_WORK=0
 VTT=""       # WhisperX's transcript in $WORK
@@ -425,6 +426,7 @@ cleanup() {
   # Waiting makes sure neither writes anything after the script has exited.
   if [[ -n $JOB ]]; then kill $JOB 2>/dev/null; wait $JOB 2>/dev/null; fi
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
+  if [[ -n $WATCHER ]]; then kill $WATCHER 2>/dev/null; wait $WATCHER 2>/dev/null; fi
   if [[ -n $TMPVTT ]]; then rm -f "$TMPVTT"; fi
   if (( CLAIMED )); then rm -rf "$DIR"; fi
   if [[ -n $WORK ]]; then
@@ -455,7 +457,8 @@ if (( ${#FILES} > 1 )); then
   for f in "${FILES[@]}"; do
     print -r -- "[$(( ++i ))/${#FILES}] $f"
     # In the background, so a signal runs the trap at once (see WhisperX below).
-    VTT_TRANSCRIBE_PY=$PY "$SCRIPT" -i "$f" "${OPTS[@]}" &
+    # VTT_DRIVER_PID: a kill -9 of this run runs no cleanup, so the file's run ends by itself.
+    VTT_DRIVER_PID=$$ VTT_TRANSCRIBE_PY=$PY "$SCRIPT" -i "$f" "${OPTS[@]}" &
     JOB=$!
     rc=0
     wait $JOB || rc=$?
@@ -726,16 +729,41 @@ if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 # says which (a GPU is about 3 times faster for the transcription and about 30 times for
 # speaker separation, with the same result), it reports progress of the speaker
 # separation, which the command line does not ask for, and it ends when the script is gone
-# (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first argument
-# is the choice, auto, cpu or gpu. WhisperX passes --device on to the transcription, the
-# alignment and the speaker separation. The defaults go in front of the user's own options,
-# which win. The wrapper exits 43 for --gpu without a GPU, and the script says so.
+# (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first 2
+# arguments are the choice, auto, cpu or gpu, and the script's pid. WhisperX passes --device
+# on to the transcription, the alignment and the speaker separation. The defaults go in front
+# of the user's own options, which win. The wrapper exits 43 for --gpu without a GPU, and the
+# script says so.
 WHISPERX_PY='
-import os, sys, threading, time, torch
+import os, sys, threading, time
+
+choice = sys.argv.pop(1)
+script = int(sys.argv.pop(1))
+
+# kill -9 of the script runs no cleanup: end when the script is gone. This comes before the
+# imports, which take seconds, in which a kill -9 would leave WhisperX running for good.
+def script_gone():
+    try:
+        os.kill(script, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return False
+
+def exit_with_script():
+    while not script_gone():
+        time.sleep(1)
+    os._exit(1)
+
+if script_gone():
+    os._exit(1)
+threading.Thread(target=exit_with_script, daemon=True).start()
+
+import torch
 from whisperx.diarize import DiarizationPipeline
 from whisperx.__main__ import cli
 
-choice = sys.argv.pop(1)
 gpu = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
 if choice == "gpu" and gpu is None:
     sys.exit(43)   # the script says why
@@ -743,16 +771,6 @@ device = gpu if choice != "cpu" and gpu else "cpu"
 label = "CPU" if device == "cpu" else f"GPU: {device}"
 print(f"Device: {label}", flush=True)
 sys.argv[2:2] = ["--device", device, "--compute_type", "int8" if device == "cpu" else "float16"]
-
-# kill -9 of the script runs no cleanup: end when the script (our parent) is gone.
-parent = os.getppid()
-
-def exit_with_parent():
-    while os.getppid() == parent:
-        time.sleep(1)
-    os._exit(1)
-
-threading.Thread(target=exit_with_parent, daemon=True).start()
 
 call = DiarizationPipeline.__call__
 
@@ -767,7 +785,7 @@ cli()
 
 # Defaults come first: with repeated options argparse keeps the last one, so EXTRA wins.
 # -P keeps the current directory off the module path.
-CMD=("$PY" -P -c "$WHISPERX_PY" $DEVICE "$FILE"
+CMD=("$PY" -P -c "$WHISPERX_PY" $DEVICE $$ "$FILE"
   --model large-v3
   --output_dir "$WORK" --output_format vtt --print_progress True
   "${DIARIZE_ARGS[@]}" "${EXTRA[@]}")
@@ -862,6 +880,21 @@ show_progress() {
     sleep 1 & wait $! || true
   done
 }
+
+# A batch run passes its pid. After a kill -9 of it, which runs no cleanup, this run ends as
+# if it got a TERM: its cleanup stops WhisperX and no VTT is written.
+if [[ -n $VTT_DRIVER_PID ]]; then
+  (
+    trap - EXIT
+    trap 'exit 0' TERM
+    while kill -0 $VTT_DRIVER_PID 2>/dev/null; do
+      kill -0 $$ 2>/dev/null || exit 0   # $$ is this run's pid in the subshell too
+      sleep 1 & wait $! || true
+    done
+    kill $$
+  ) &
+  WATCHER=$!
+fi
 
 # WhisperX runs in the background and the script waits for it: zsh runs a trap only
 # once the foreground command has ended, but at once during wait. On Ctrl-C or kill

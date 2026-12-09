@@ -53,3 +53,14 @@ sleep 1; kill -KILL $P; wait $P 2>/dev/null; sleep 2
 left=$(pgrep -f -- "zsh -f $T -i $f")
 check "kill -9: no progress monitor left after 2 s (left: ${left//$'\n'/ })" '[[ -z $left ]]'
 [[ -z $left ]] || kill ${(f)left}
+# kill -9 of a batch driver: the run of the current file must end too, with its WhisperX, and
+# the next file must not start. Not the pid of the driver's file, but the processes that are left.
+fresh g3bk; : > a.mp3; : > b.mp3; rm -f $FAKE_PIDFILE
+FAKE_MODE=slow FAKE_SLEEP=5 $T -i a.mp3 b.mp3 --no-diarize -d relative </dev/null >out 2>&1 & P=$!
+sleep 1.5; wxpid=$(<$FAKE_PIDFILE); kill -KILL $P; wait $P 2>/dev/null
+sleep 2.5
+left=$(pgrep -f -- "zsh -f $T -i (a|b).mp3")
+check "kill -9 of a batch driver: the file's run and WhisperX end, no VTT, no file 2 (left: ${left//$'\n'/ })" \
+  '[[ -z $left ]] && ! kill -0 $wxpid 2>/dev/null && [[ ! -e a.mp3.vtt && ! -e b.mp3.vtt ]] && ! grep -q 2/2 out'
+[[ -z $left ]] || kill ${(f)left}
+kill $wxpid 2>/dev/null

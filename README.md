@@ -86,7 +86,7 @@ With more than 1 file, the script does each file in turn and prints `[2/5] file.
 
 The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. A `.speakers` directory may also hold names you typed and did not merge yet, so for one the script says to merge it first with `-s merge -i FILE`. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
 
-Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143. After a `kill -9`, which no script can catch, WhisperX notices within a second that the script has gone and ends too.
+Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143. After a `kill -9`, which no script can catch, WhisperX notices within a second that the script has gone and ends too, even while it still loads its models. With more than 1 file, a `kill -9` of the script that started the batch also ends the run of the current file within a second, and the next files do not start.
 
 ### Name the speakers
 

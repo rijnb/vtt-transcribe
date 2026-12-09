@@ -4,4 +4,4 @@
 # version query (-I) gets the real answer.
 [[ $1 == -I ]] && exec $VTT_TEST_REAL_PY "$@"   # the version query
 (( $# > 3 )) || exit 0
-exec $VTT_TEST_REAL_PY -P -c "$(<${0:A:h}/fake_cli.py)" "${@:5}"
+exec $VTT_TEST_REAL_PY -P -c "$(<${0:A:h}/fake_cli.py)" "${@:6}"
