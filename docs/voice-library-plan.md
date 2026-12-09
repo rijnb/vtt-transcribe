@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 and 2 are done and the other 6 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1, 2 and 3 are done and the other 5 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -46,7 +46,7 @@ The library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json
       "name": "Ann",
       "voiceprints": [
         {
-          "source": {"recording": "sha256:4f1c...", "file": "call.mp3", "label": "SPEAKER_02"},
+          "source": {"recording": "sha256:4f1c...", "label": "SPEAKER_02"},
           "added": "2026-12-08",
           "seconds": 184.5,
           "vector": [0.047, 0.020, 0.432]
@@ -57,7 +57,7 @@ The library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json
 }
 ```
 
-The recording id is the SHA-256 of the audio file's contents. Together with the speaker label it is the source key of a voiceprint, and it does 3 jobs:
+The `source` has no file name: the key is the recording and the label. The vector is 256 numbers, abbreviated here. The recording id is the SHA-256 of the audio file's contents. Together with the speaker label it is the source key of a voiceprint, and it does 3 jobs:
 
 1. **A 2nd merge of 1 recording moves a voiceprint instead of adding one.** The user merges, finds that speaker 3 is Bob, not Ann, corrects the name and merges again. Merge finds the voiceprint with that source under Ann and moves it to Bob. Without the key Ann would keep a voiceprint of Bob's voice and attract wrong guesses.
 2. **A renamed, moved or copied file is still the same recording.** A key based on the file path would give 1 voice 2 voiceprints after a rename.
@@ -81,12 +81,14 @@ Voiceprints that come from the recording being matched don't count, see job 3 ab
 
 If 2 people score within a small margin of each other for 1 speaker, the line stays blank. A blank line costs 1 name. A wrong guess costs a wrong transcript.
 
+As built in `lib/voices.py` (`T`, `S` and `MARGIN` are constants at the top of the file, set by the phase 0 result): `T` = 0.6, `S` = 10 seconds, margin = 0.05. Scores are cosines rounded to 4 decimals, and a score of exactly `T` counts. The margin rule looks at the 2 best different people among those that reached `T`, and a gap of 0.05 or less gives no guess for that speaker. A person with a score below `T` never blocks a guess. The rule is judged for each speaker before names are given out, so a speaker that is blank by margin stays blank even when its first choice is taken by another speaker. The names then go greedily from the highest score down. A speaker whose first choice is taken gets its next candidate, and that candidate has passed `T` and the margin rule too. `decide()` is the pure function that holds these rules, so build phases 4 and 5 reuse it.
+
 ### Extract
 
 `-s extract` asks WhisperX for the voiceprints too. It writes 2 extra files into `./X.vtt.speakers/`:
 
 - `voiceprints.json`: per label, the vector and the seconds of speech. Built, see below.
-- `guesses.json`: per label, the guessed name and its score.
+- `guesses.json`: per label, the guessed name and its score. Built, see below.
 
 `voiceprints.json` is written by `lib/voices.py` from the JSON that WhisperX writes next to the VTT (extract runs WhisperX with `--output_format all --speaker_embeddings`, and picks the 1 VTT). Format version 1, mode 600:
 
@@ -97,6 +99,16 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 ```
 
 `recording` is the SHA-256 of the audio file's contents, streamed. `seconds` is the sum of end minus start over the speaker's segments, and segments without a speaker or with bad times are not counted, as in `tools/voice-similarity.py`. A `vector` is 256 finite numbers with a norm above 0, as WhisperX gives them: a label without a usable vector is left out, with a warning. The file name of the audio is not stored: merge knows it from its own arguments. The file is moved into the `.speakers` directory with the clips, so a normal merge deletes it and `merge-keep-files` keeps it.
+
+`guesses.json` is written by `lib/voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json`. The script computes the library path and passes it. Format version 1, mode 600, only labels with a guess:
+
+```json
+{"version": 1,
+ "recording": "sha256:4f1c...",
+ "guesses": {"SPEAKER_00": {"name": "Ann", "score": 0.84}}}
+```
+
+`match` reads the library and never writes to it. A missing library file is an empty library: no guesses, exit 0. A library that cannot be read, is not valid JSON, is not version 1 or has no `people` list gives 1 warning that names the file and no guesses, also with exit 0, and the file stays as it was. A voiceprint or person in an otherwise valid library that has no name, no `source.recording` or no usable 256-number vector is skipped, and 1 warning names the file and the count. `match` exits 1 and writes nothing only when its own `VOICEPRINTS` file cannot be used.
 
 If the file cannot be written (no `speaker_embeddings` in the JSON, no usable vector, a recording that cannot be read), extract still succeeds with the VTT, the clips and `speakers.txt`, and warns that this recording has no voiceprints. Such a recording cannot be matched or learned from later.
 
@@ -229,7 +241,7 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 
 1. **Done: comments in `speakers.txt`, and `-v` freed up.** This phase needed no voice library. Extract writes the comment header, and merge skips comment lines. `-v` is refused: `--verbose` stays. Tests: a header round trip, comments between speaker lines, a `#` inside a name, and `-v` no longer turning on verbose output.
 2. **Done: voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
-3. **Library and matching.** A Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
+3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Not wired into extract yet, which is phase 4. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
 4. **Pre-filled `speakers.txt`.** Extract writes the guesses with their marker. Merge parses the marker. Tests: the marker round trip, and names that contain `(`.
 5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
 6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, and the cap of 10 voiceprints per person. Tests per command, including `forget` with a regex that matches part of a name only, a regex that matches nobody, and an 11th voiceprint dropping the oldest.
