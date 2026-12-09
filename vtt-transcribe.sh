@@ -109,29 +109,32 @@
 #                            to merge, or that the VTT is already merged when no label is
 #                            left and names are. A VTT with neither, as from --no-diarize,
 #                            has nothing to merge.
-#                            A merge also learns: each speaker with a real name and at
-#                            least 10 s of speech puts its voiceprint, from voiceprints.json,
-#                            under that name in the voice library, ${XDG_CONFIG_HOME:-~/.config}/
-#                            vtt-transcribe/voices.json, so a later extract can fill the name
-#                            in. It prints "Learned: 2 voices (Ann, Bob)", for a guess you
-#                            replaced "Corrected: speaker 3 was guessed Ann, named Bob", and
-#                            for a voiceprint it took out again "Removed from the library:
-#                            speaker 2 (Bob)". A merge that changes nothing in the library
-#                            prints none of these.
-#                            A name matches a person in the library exactly, case included;
-#                            =N joins speaker N's person. Unknown, uncertain (also =N?),
-#                            blank and Ann|Bob names teach nothing. A merge first removes
-#                            this recording's voiceprints, so merging again after a
-#                            correction moves a voiceprint, and the same merge twice changes
-#                            nothing. A merge that exits 1 learns too. A person keeps at
-#                            most 10 voiceprints, the oldest go. The library holds names and
+#                            A merge also learns: each speaker with a real name and at least
+#                            10 s of speech puts its voiceprint, from voiceprints.json, under
+#                            that name in the voice library,
+#                            ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json, so a
+#                            later extract can fill the name in. It prints
+#                            "Learned: 2 voices (Ann, Bob)", for a guess you replaced
+#                            "Corrected: speaker 3 was guessed Ann, named Bob", and for a
+#                            voiceprint it took out again
+#                            "Removed from the library: speaker 2 (Bob)". A merge that changes
+#                            nothing in the library prints none of these. A name matches a
+#                            person in the library exactly, case included; =N joins speaker
+#                            N's person. Unknown, uncertain (also =N?), blank and Ann|Bob
+#                            names teach nothing. A merge first removes this recording's
+#                            voiceprints, so merging again after a correction moves a
+#                            voiceprint, and the same merge twice changes nothing. A merge
+#                            that exits 1 learns too. A person keeps at most 10 voiceprints:
+#                            those of other recordings go first, the oldest first, and of this
+#                            recording the ones with the least speech, which
+#                            "Not kept: 2 voices (Ann)" reports. The library holds names and
 #                            voiceprints, biometric data that stays on your machine, and the
 #                            SHA-256 of each audio file, no file names; to undo all learning,
 #                            delete voices.json. Learning needs WhisperX: without it, or with
 #                            a library it cannot read, the merge works and warns that nothing
 #                            was learned. An XDG_CONFIG_HOME counts only as an absolute path.
-#                            A symlinked voices.json is used where it points; a broken link
-#                            is a library that cannot be used.
+#                            A symlinked voices.json is used where it points; a broken link is
+#                            a library that cannot be used.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,

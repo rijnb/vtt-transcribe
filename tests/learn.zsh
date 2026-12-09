@@ -195,6 +195,37 @@ check "all of today: one of another recording goes before this recording's, even
   '[[ $(added Ann) == "${today}r $today""o $today""o $today""o $today""o $today""o $today""o $today""o $today""o ${today}r" ]]'
 check "and the voiceprint that stays with Ann kept its place" '[[ $(q "d[\"people\"][0][\"voiceprints\"][0][\"source\"][\"label\"]") == SPEAKER_00 ]]'
 
+"$PYX" $W/mkcap.py $LIBF $(rec) 2020-01-01 2026-01-0{1..9}
+merge Ann "=1"
+first=$(sum)
+check "this recording's voiceprint is older than all others: it stays, as the merge just named it, and the oldest other goes" \
+  '[[ $(added Ann) == "2020-01-01r 2026-01-02o 2026-01-03o 2026-01-04o 2026-01-05o 2026-01-06o 2026-01-07o 2026-01-08o 2026-01-09o ${today}r" ]]'
+merge Ann "=1"
+check "and the same merge again: a byte-identical library" '[[ $(sum) == $first ]]'
+
+# 12 labels of Ann in 1 recording: the 10 with the most seconds stay, on equal seconds the
+# lowest labels, whatever the merge before kept. Called directly, as the stub has 2 speakers.
+cat > $W/mk12.py <<'PY'
+import json, random
+random.seed(12)
+sp = {f"SPEAKER_{i:02d}": {"seconds": 15.0 if i == 2 else 30.0, "vector": [random.uniform(-1, 1) for _ in range(256)]}
+      for i in range(12)}
+json.dump({"version": 1, "recording": "sha256:twelve", "speakers": sp}, open("vp.json", "w"))
+open("st.tsv", "w").write("".join(f"{label}\tnamed\tAnn\n" for label in sp))
+PY
+learn12() { "$PYX" -P $ROOT/lib/voices.py learn vp.json none.json st.tsv lib.json >out 2>err; rc=$?; }
+fresh c2; "$PYX" $W/mk12.py
+learn12
+check "12 labels of 1 person: 10 stay, the one with fewer seconds and the highest label go" \
+  '(( rc == 0 )) && [[ $("$PYX" $W/q.py lib.json sha256:twelve who) == "Ann:SPEAKER_00,SPEAKER_01,SPEAKER_03,SPEAKER_04,SPEAKER_05,SPEAKER_06,SPEAKER_07,SPEAKER_08,SPEAKER_09,SPEAKER_10" ]]'
+check "12 labels of 1 person: the report counts what the library holds, and says what it left out" \
+  '[[ $(<out) == "Learned: 10 voices (Ann)"$'"'"'\n'"'"'"Not kept: 2 voices (Ann), as a person keeps at most 10" && ! -s err ]]'
+first=$(shasum -a 256 lib.json)
+learn12; r2=$rc; second=$(shasum -a 256 lib.json); o2=$(<out)
+learn12
+check "12 labels of 1 person, merged again twice: a byte-identical library and no report each time" \
+  '(( r2 == 0 && rc == 0 )) && [[ $second == $first && $(shasum -a 256 lib.json) == $first && -z $o2 && ! -s out ]]'
+
 # A library that cannot be used is never written: the merge goes on, with 1 warning.
 fresh b1; start
 mkdir -p ${LIBF:h}

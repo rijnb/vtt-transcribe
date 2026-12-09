@@ -362,20 +362,26 @@ def guess_lines(path, warn):
 
 
 def capped(prints, recording):
-    """prints with the oldest usable voiceprints dropped until CAP remain.
+    """prints with usable voiceprints dropped until CAP remain.
 
-    The oldest has the lowest "added"; on the same day one from another recording goes first,
-    then the earlier one in the list. A voiceprint that is not usable never counts and stays.
+    Those of other recordings go first: the oldest by "added", on the same day the earlier in
+    the list. This recording's own, which the merge just named, go last: the one with the
+    fewest seconds first, then the highest label. Which of them stay so depends on the
+    recording alone, not on when each was added, and the same merge twice keeps the same ones.
+    A voiceprint that is not usable never counts and stays.
     """
     usable = [i for i, vp in enumerate(prints) if usable_voiceprint(vp)]
     if len(usable) <= CAP:
         return prints
 
-    def age(i):
+    def added(i):
         added = prints[i].get("added")
-        return (added if isinstance(added, str) else "", source_of(prints[i])[0] == recording, i)
+        return added if isinstance(added, str) else ""
 
-    drop = set(sorted(usable, key=age)[:len(usable) - CAP])
+    others = sorted((i for i in usable if source_of(prints[i])[0] != recording), key=lambda i: (added(i), i))
+    best_own = sorted((i for i in usable if source_of(prints[i])[0] == recording),
+                      key=lambda i: (-prints[i]["seconds"], label_order(source_of(prints[i])[1])))
+    drop = set((others + best_own[::-1])[:len(usable) - CAP])
     return [vp for i, vp in enumerate(prints) if i not in drop]
 
 
@@ -485,19 +491,25 @@ def labels_in(data, recording):
 def report(old, new, recording, learned, corrections):
     """The lines that say how a merge changed the library from old to new.
 
-    "Learned:" has the learned speakers, "Corrected:" the corrections, and "Removed from the
-    library:" each voiceprint of this recording that was in old and that no name keeps now.
+    "Learned:" has the learned speakers that new holds, "Not kept:" those the cap left out,
+    "Corrected:" the corrections, and "Removed from the library:" each voiceprint of this
+    recording that was in old and that no name keeps now.
     """
     def voices(pairs):
         names = ", ".join(dict.fromkeys(name for _, name in pairs))
         return f"{len(pairs)} voice{'s' if len(pairs) > 1 else ''} ({names})"
 
+    after = labels_in(new, recording)
+    stored = [(label, name) for label, name in learned if after.get(label) == name]
+    left_out = [(label, name) for label, name in learned if after.get(label) != name]
     named = dict(learned)
     removed = sorted(((label, name) for label, name in labels_in(old, recording).items() if label not in named),
                      key=lambda pair: label_order(pair[0]))
     lines = []
-    if learned:
-        lines.append("Learned: " + voices(learned))
+    if stored:
+        lines.append("Learned: " + voices(stored))
+    if left_out:
+        lines.append(f"Not kept: {voices(left_out)}, as a person keeps at most {CAP}")
     if corrections:
         lines.append("Corrected: " + "; ".join(f"{speaker_of(label)} was guessed {guessed}, named {name}"
                                                for label, guessed, name in corrections))
