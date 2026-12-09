@@ -103,7 +103,8 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    ```
    # Listen to the clips "speaker N, clip M.mp3" in this folder and type each
    # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
-   # For a speaker you don't recognize, type a placeholder such as "Unknown 1".
+   # For a speaker you can't name for good, type ? (the label stays in the VTT). These
+   # count the same: unknown, a number, ., .., ..., -, speaker and person.
    # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
    # Lines that start with # are comments and are ignored.
    speaker 1: Anna
@@ -112,13 +113,15 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
    The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name.
 
+   For a speaker you can't name, type `?`. The `[SPEAKER_01]` label then stays in the VTT, and the line counts as done. These count the same: `unknown`, a number such as `1`, `.`, `..`, `...`, `-`, `speaker` and `person`, in any case. The whole name must match, so `Unknown Soldier` and `Ann 2` are real names. An empty name is different: it means the speaker has no name yet.
+
 3. Merge the names into the VTT:
 
    ```sh
    vtt-transcribe.sh -i meeting.mp3 -s merge
    ```
 
-The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, such as `Wrote: ./meeting.mp3.vtt with 1 of 2 speakers named`. If a speaker still has no name, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. A merge after that prints that the VTT is already merged and exits 0.
+The merge writes the VTT again from `original.vtt` with every name it has, and prints how many speakers have a name, and how many are unknown, such as `Wrote: ./meeting.mp3.vtt with 2 of 3 speakers named, 1 unknown`. If a speaker still has an empty name, the merge then exits 1 and keeps the `.speakers` directory. Fill in more names, or correct one, and run it again. When every speaker has a name or an unknown name, the merge deletes the `.speakers` directory, unless you use `-s merge-keep-files`. The labels of unknown speakers stay in the VTT. A merge after that prints that the VTT is already merged, with how many speakers have no name, and exits 0.
 
 Each merge overwrites the VTT, so edit it by hand only once naming is done. The merge needs only the VTT and the `.speakers` directory, so you can move or delete the audio file before it.
 

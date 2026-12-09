@@ -83,7 +83,9 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
 # A name followed by "(guess 0.84)" was filled in from earlier recordings, with
 # its similarity score. Listen to its clip: leave it if it is right, or replace it
-# with the right name. Leave a line blank for a speaker you don't know.
+# with the right name. For a speaker you can't name for good, type ? (the label
+# stays in the VTT). These count the same: unknown, a number, ., .., ..., -, speaker
+# and person.
 # Then run: vtt-transcribe.sh -i meeting.mp3 -s merge
 # Lines that start with # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
@@ -105,7 +107,8 @@ Merge reads `Ann (guess 0.84)` as the name "Ann". It compares the final names wi
 | Replaced a guess with another name | A correction. The voiceprint goes to the new name, and merge prints "speaker 3: guessed Ann, named Bob". |
 | Filled a blank line with a known name | A new voiceprint for that person. This is how a person gets a 2nd voiceprint, for example online and live. |
 | Filled a blank line with a new name | A new person. |
-| Left a line blank | Nothing. |
+| Typed an unknown name, such as `?` | Nothing is learned. The label stays in the VTT and the line counts as done. |
+| Left a line blank | Nothing. Merge then exits 1 and keeps the folder, because the speaker is not named yet. |
 
 The library keys each voiceprint by its source, the recording and the label. A later merge of the same recording therefore moves a voiceprint to its new owner instead of adding a 2nd one, and running merge twice leaves the same library as running it once. A merge learns only from speakers with at least `S` seconds of speech.
 
@@ -138,6 +141,7 @@ Taken on 2026-12-09:
 - At most 10 voiceprints per person, the oldest dropped first. `--voices trim` keeps only the newest per person.
 - `--voices forget` takes an extended regular expression that must match the whole name.
 - `speakers.txt` allows `#` comment lines, and extract writes an explanation at the top.
+- A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the folder and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` folder prints that the VTT is already merged and exits 0, even when unknown labels remain.
 
 ## Open decisions
 

@@ -37,15 +37,21 @@
 #                            speakers.txt starts with comment lines that say how to use
 #                            it. A comment is a line whose first character, after any
 #                            spaces, is #; merge ignores it, and you can add your own
-#                            anywhere. A # inside a name is part of the name.
+#                            anywhere. A # inside a name is part of the name. For a
+#                            speaker you can't name, type ?: the label stays in the VTT
+#                            and the line counts as done. These count the same, whole
+#                            name, any case: unknown, a number, ., .., ..., -, speaker
+#                            and person. An empty name means not named yet.
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
 #                            file, which may be gone by now, or the .vtt itself. Run it
 #                            again after naming more speakers or correcting a name; exits
-#                            1 while a label has no name. A merge overwrites the VTT, so
-#                            edit it by hand only once naming is done. Once every speaker
-#                            has a name, the .speakers directory is deleted.
+#                            1 while a speaker has an empty name. A merge overwrites the
+#                            VTT, so edit it by hand only once naming is done. Once every
+#                            speaker has a name or an unknown name, the .speakers
+#                            directory is deleted; a merge after that says the VTT is
+#                            already merged and exits 0.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -441,7 +447,8 @@ cut_clips() {
   print -rl -- \
     '# Listen to the clips "speaker N, clip M.mp3" in this folder and type each' \
     "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
-    "# For a speaker you don't recognize, type a placeholder such as \"Unknown 1\"." \
+    "# For a speaker you can't name for good, type ? (the label stays in the VTT). These" \
+    "# count the same: unknown, a number, ., .., ..., -, speaker and person." \
     "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
     '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
@@ -457,20 +464,32 @@ cut_clips() {
   done <<< $plan
 }
 
+# Names that mean "unknown for good", matched in lower case against the whole name. A name
+# of only digits counts too. Add more here.
+typeset -a UNKNOWN_NAMES=('?' unknown . .. ... - speaker person)
+is_unknown_name() { [[ $1 == <-> ]] || (( ${UNKNOWN_NAMES[(Ie)${1:l}]} )) }
+
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
-# copy --speakers extract keeps, so a name can be corrected and merged again.
+# copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
+# name leaves its label in the VTT and counts as done.
 merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb
-  integer named=0 total=0
+  integer named=0 total=0 unknown=0 nlabels
   local -a left
-  local -A names
+  local -A names unk
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
   [[ -f $vtt ]] || die "no such file: $vtt"
-  # A full merge deletes the directory and leaves no label.
-  if [[ ! -e $dir ]] && ! grep -q '^\[SPEAKER_[0-9]*\]: ' "$vtt"; then
-    print -r -- "$vtt is already merged"
+  # A full merge deletes the directory; labels of unknown speakers stay in the VTT.
+  if [[ ! -e $dir ]]; then
+    nlabels=$(awk '/^\[SPEAKER_[0-9]+\]: / { if (!($1 in seen)) k++; seen[$1] } END { print k + 0 }' "$vtt")
+    if (( nlabels )); then
+      (( nlabels == 1 )) && verb="speaker has" || verb="speakers have"
+      print -r -- "$vtt is already merged, $nlabels $verb no name"
+    else
+      print -r -- "$vtt is already merged"
+    fi
     return 0
   fi
   [[ -f $dir/speakers.txt ]] || die "no such file: $dir/speakers.txt"
@@ -490,6 +509,7 @@ merge_speakers() {
     names[$n]=$name
     total+=1
     [[ -n $name ]] || continue
+    if is_unknown_name $name; then unknown+=1; unk[$n]=1; continue; fi
     named+=1
     # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
     print -r -- "$n"$'\t'"$name" >> "$WORK/names"
@@ -512,10 +532,14 @@ merge_speakers() {
     { print }' "$src" > "$TMPVTT" || die "could not rewrite $vtt"
   mv -f "$TMPVTT" "$vtt"
   TMPVTT=""
-  print -r -- "Wrote: $vtt with $named of $total speakers named"
+  print -r -- "Wrote: $vtt with $named of $total speakers named${${unknown:#0}:+, $unknown unknown}"
 
-  left=($(awk '
-    /^\[SPEAKER_[0-9]+\]: / { n = substr($0, 10, index($0, "]") - 10) + 1; left[n]; if (n > max) max = n }
+  left=($(awk -v unk=" ${(kj: :)unk} " '
+    /^\[SPEAKER_[0-9]+\]: / {
+      n = substr($0, 10, index($0, "]") - 10) + 1
+      if (index(unk, " " n " ")) next
+      left[n]; if (n > max) max = n
+    }
     END { for (i = 1; i <= max; i++) if (i in left) print i }' "$vtt"))
   if (( ${#left} )); then
     (( ${#left} == 1 )) && verb=has || verb=have
