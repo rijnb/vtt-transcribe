@@ -256,6 +256,22 @@ check "entries the script cannot read are kept as they are, and the rest is lear
   '(( rc == 0 )) && [[ $(q "d[\"people\"][0]") == "{'"'"'name'"'"': 5}" && $(q "d[\"people\"][2]") == "{'"'"'name'"'"': '"'"'Zed'"'"', '"'"'voiceprints'"'"': {}}" ]] &&
    [[ $(q "[vp if isinstance(vp, str) else vp[\"source\"].get(\"label\") for vp in d[\"people\"][1][\"voiceprints\"]]") == "[None, '"'"'SPEAKER_01'"'"', '"'"'junk'"'"', '"'"'SPEAKER_00'"'"']" ]] &&
    [[ $(q "[p[\"name\"] for p in d[\"people\"]]") == "[5, '"'"'Ann'"'"', '"'"'Zed'"'"', '"'"'Bob'"'"']" ]]'
+# A source label that is not a string, here of this very recording, is an entry learn cannot
+# read: it is kept as it is, with no traceback.
+fresh b3l; start; rm -rf ${LIBF:h}; mkdir -p ${LIBF:h}
+"$PYX" - $LIBF $(rec) <<'PY'
+import json, sys
+vec = [0.0, 1.0] + [0.0] * 254
+bad = [{"source": {"recording": sys.argv[2], "label": label}, "added": "2026-12-01", "seconds": 20.0, "vector": vec}
+       for label in (["SPEAKER_00"], {"x": 1}, 7)]
+json.dump({"version": 1, "people": [{"name": "Ann", "voiceprints": bad}]}, open(sys.argv[1], "w"))
+PY
+q 'd["people"][0]["voiceprints"]' > bad.before
+merge Ann Bob
+check "a source label that is a list, a dict or a number: no traceback, the entries kept as they are, the rest learned" \
+  '(( rc == 0 )) && ! grep -q Traceback err && grep -qx "Learned: 2 voices (Ann, Bob)" out &&
+   [[ $(q "d[\"people\"][0][\"voiceprints\"][:3]") == "$(<bad.before)" &&
+      $(q "[(p[\"name\"], [vp[\"source\"][\"label\"] for vp in p[\"voiceprints\"][-1:]]) for p in d[\"people\"]]") == "[('"'"'Ann'"'"', ['"'"'SPEAKER_00'"'"']), ('"'"'Bob'"'"', ['"'"'SPEAKER_01'"'"'])]" ]]'
 fresh b4; start; mkdir -p ${LIBF:h}
 print -r -- '{"version": 1, "people": [{"name": 5, "x": NaN}]}' > $LIBF
 merge Ann Bob

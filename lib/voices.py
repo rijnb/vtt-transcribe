@@ -273,10 +273,10 @@ def person_name(person):
 
 
 def source_of(vp):
-    """The (recording, label) of a library voiceprint, or None when it has no recording."""
+    """The (recording, label) of a library voiceprint, or None when either is not a string."""
     source = vp.get("source") if isinstance(vp, dict) else None
-    recording = source.get("recording") if isinstance(source, dict) else None
-    return (recording, source.get("label")) if isinstance(recording, str) else None
+    recording, label = (source.get("recording"), source.get("label")) if isinstance(source, dict) else (None, None)
+    return (recording, label) if isinstance(recording, str) and isinstance(label, str) else None
 
 
 def usable_voiceprint(vp):
@@ -500,7 +500,7 @@ def labels_in(data, recording):
         name = person_name(person)
         for vp in person["voiceprints"] if name is not None else []:
             source = source_of(vp)
-            if source is not None and source[0] == recording and isinstance(source[1], str):
+            if source is not None and source[0] == recording:
                 found[source[1]] = name
     return found
 
