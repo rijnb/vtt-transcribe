@@ -25,7 +25,7 @@ check "trailing --diarize_model: clear message" '(( rc == 1 )) && grep -q "diari
 setup ok; $T -i a.mp3 --force >/dev/null 2>&1; rc=$?
 check "success plain: VTT rewritten, old dir removed" '(( rc == 0 )) && [[ ! -e $D ]] && grep -q SPEAKER_ a.mp3.vtt && clean'
 setup okx; $T -i a.mp3 --force -s extract >/dev/null 2>&1; rc=$?
-check "success extract: new dir, no typed names, no backup" '(( rc == 0 )) && [[ $(<$D/speakers.txt) == "speaker 1: "* && $(<$D/speakers.txt) != *Alice* ]] && clean'
+check "success extract: new dir, no typed names, no backup" '(( rc == 0 )) && grep -qx "speaker 1: " $D/speakers.txt && ! grep -q Alice $D/speakers.txt && clean'
 setup ffx; FAKE_FFMPEG=fail $T -i a.mp3 --force -s extract >/dev/null 2>&1; rc=$?
 check "ffmpeg fails after the new VTT, extract: VTT kept, old names gone with the old VTT, nothing left over" '(( rc == 1 )) && [[ -f a.mp3.vtt && ! -e $D ]] && clean'
 setup nolab; FAKE_VTT=$W/nolab.vtt; print -l WEBVTT '' '00:00.000 --> 00:01.000' 'no label' > $FAKE_VTT

@@ -20,6 +20,8 @@ refuse "--version last"      "--version: this script transcribes; run whisperx -
 refuse "-V"                  "-V: this script transcribes; run whisperx -V for WhisperX's version" -i a.mp3 -V
 refuse "--python-version"    "--python-version: this script transcribes; run whisperx --python-version for WhisperX's version" --python-version -i a.mp3
 refuse "-P"                  "-P: this script transcribes; run whisperx -P for WhisperX's version" -P -i a.mp3
+refuse "-v"                  "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" -i a.mp3 -v
+refuse "-v with a merge"     "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" -s merge -i a.mp3 -v
 refuse "--vers (a prefix)"   "--vers: this script transcribes" -i a.mp3 --vers
 refuse "--py (a prefix)"     "--py: this script transcribes" -i a.mp3 --py
 

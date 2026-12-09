@@ -72,7 +72,7 @@ run large -s extract -d relative
 D=meeting.mp3.vtt.speakers
 check "default model, extract: clips, speakers.txt and original.vtt (speakers: $(grep -c '^speaker' $D/speakers.txt 2>/dev/null))" \
   '(( rc == 0 )) && [[ -f $D/original.vtt ]] && [[ -n $(print -l $D/speaker*clip*.mp3(N)) ]] && grep -q "^speaker 1:" $D/speakers.txt'
-integer n=0; while IFS= read -r l; do n+=1; print -r -- "${l% }" "Name$n"; done < $D/speakers.txt > $W/names; mv $W/names $D/speakers.txt
+integer n=0; while IFS= read -r l; do [[ $l == speaker* ]] || { print -r -- "$l"; continue }; n+=1; print -r -- "${l% }" "Name$n"; done < $D/speakers.txt > $W/names; mv $W/names $D/speakers.txt
 t0=$EPOCHREALTIME
 $T -i $CLIP -s merge >out 2>err; rc=$?
 printf '  merge: rc=%d, %.1f s\n' $rc $(( EPOCHREALTIME - t0 ))

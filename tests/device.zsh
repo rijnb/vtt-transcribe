@@ -62,5 +62,5 @@ FAKE_STEP=1.2 script -q tty.txt $T --no-diarize -i a.mp3 </dev/null >/dev/null 2
 check "on a pty: the loading step shows (GPU: mps)" 'LC_ALL=C grep -aq "loading models (GPU: mps)" tty.txt'
 rm -f a.mp3.vtt tty.txt; FAKE_STEP=1.2 script -q tty.txt $T --cpu --no-diarize -i a.mp3 </dev/null >/dev/null 2>&1
 check "on a pty: the loading step shows (CPU)" 'LC_ALL=C grep -aq "loading models (CPU)" tty.txt'
-rm -f a.mp3.vtt; go -v --no-diarize -i a.mp3
-check "-v: WhisperX's output names the device" '(( rc == 0 )) && grep -q "^Device: GPU: mps" out'
+rm -f a.mp3.vtt; go --verbose --no-diarize -i a.mp3
+check "--verbose: WhisperX's output names the device" '(( rc == 0 )) && grep -q "^Device: GPU: mps" out'

@@ -35,7 +35,7 @@ check "-s twice with the same mode is fine" '(( rc == 0 )) && [[ -d a.mp3.vtt.sp
 rm -rf -- a.mp3.vtt*(N); go -s extract --no-diarize -i a.mp3
 check "-s extract with --no-diarize: error" '(( rc == 1 )) && grep -q "extract needs speaker separation" err && [[ ! -e a.mp3.vtt ]]'
 rm -rf -- a.mp3.vtt*(N); go -s extract -i a.mp3; print -l 'speaker 1: A' 'speaker 2: B' > a.mp3.vtt.speakers/speakers.txt
-for opt in "-d relative" "--date none" "-d auto" "--force" "-v" "--verbose" "--no-diarize" "--language nl"; do
+for opt in "-d relative" "--date none" "-d auto" "--force" "--verbose" "--no-diarize" "--language nl"; do
   go -s merge ${=opt} -i a.mp3
   check "merge refuses $opt" '(( rc == 1 )) && grep -q "a merge does not transcribe, so it takes no: ${opt%% *}" err && [[ -d a.mp3.vtt.speakers ]]'
 done
