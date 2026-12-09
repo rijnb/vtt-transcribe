@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. All 8 build phases are done. What is left is the check on the local recordings, after build phase 7. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. All 8 build phases are done, and they are on `main`. What is left is the check on the local recordings, after build phase 7.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -284,7 +284,7 @@ After build phase 7, repeat phase 0 with the real flow on the local recordings: 
 
 ## Picking this up
 
-1. `git switch feature/voice-library` and read this file.
+1. `git switch main` and read this file.
 2. Check `zsh -f tests/run.zsh`. It must pass before any change.
 3. Ask the user for `$VTT_LOCAL_RECORDINGS`, and start phase 0.
 4. Before each commit, check that `git diff --cached --name-only` lists no recording or anything made from one.
