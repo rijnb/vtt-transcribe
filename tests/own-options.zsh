@@ -20,8 +20,8 @@ refuse "--version last"      "--version: this script transcribes; run whisperx -
 refuse "-V"                  "-V: this script transcribes; run whisperx -V for WhisperX's version" -i a.mp3 -V
 refuse "--python-version"    "--python-version: this script transcribes; run whisperx --python-version for WhisperX's version" --python-version -i a.mp3
 refuse "-P"                  "-P: this script transcribes; run whisperx -P for WhisperX's version" -P -i a.mp3
-refuse "-v"                  "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" -i a.mp3 -v
-refuse "-v with a merge"     "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" -s merge -i a.mp3 -v
+refuse "-v without a value"  "-v needs a value" -i a.mp3 -v
+refuse "-v with a merge, no value" "-v needs a value" -s merge -i a.mp3 -v
 refuse "--vers (a prefix)"   "--vers: this script transcribes" -i a.mp3 --vers
 refuse "--py (a prefix)"     "--py: this script transcribes" -i a.mp3 --py
 
@@ -37,6 +37,11 @@ refuse "-s=extract"          "-s=extract: write -s extract" -s=extract -i a.mp3
 refuse "-sextract"           "-sextract: write -s extract" -sextract -i a.mp3
 refuse "-i=a.mp3"            "-i=a.mp3: write -i a.mp3" -i=a.mp3
 refuse "-ia.mp3"             "-ia.mp3: write -i a.mp3" -ia.mp3
+refuse "--voices=off"        "--voices=off: write --voices off" -i a.mp3 --voices=off
+refuse "--voices=list"       "--voices=list: write --voices list" --voices=list
+refuse "-voff"               "-voff: write -v off" -i a.mp3 -voff
+refuse "-vlist"              "-vlist: write -v list" -vlist
+refuse "-v=list"             "-v=list: write -v list" -v=list
 for p in verb verbo verbos; do
   refuse "--$p (a prefix of --verbose)" "--$p: write --verbose" --$p -i a.mp3
 done
@@ -56,11 +61,13 @@ rm -f a.mp3.vtt
 # as an option of its own (--speak is its --speaker_embeddings, which takes no value).
 for pair in --inp:--input --inpu:--input --sp:--speakers --spe:--speakers --speak:--speakers --speaker:--speakers \
             --da:--date --dat:--date --fo:--force --for:--force --forc:--force --no-:--no-diarize --no-d:--no-diarize \
-            --no-diariz:--no-diarize --cp:--cpu --gp:--gpu --he:--help --hel:--help; do
+            --no-diariz:--no-diarize --cp:--cpu --gp:--gpu --he:--help --hel:--help \
+            --vo:--voices --voi:--voices --voic:--voices --voice:--voices; do
   refuse "${pair%:*} (an abbreviation of ${pair#*:})" "${pair%:*}: write ${pair#*:}" -i a.mp3 ${pair%:*}
 done
 refuse "--speak=extract"     "--speak: write --speakers" --speak=extract -i a.mp3
 refuse "--speak extract"     "--speak: write --speakers" --speak extract -i a.mp3
+refuse "--voi list"          "--voi: write --voices" --voi list
 
 # what stays allowed: WhisperX's own options in full, also those that start like ours
 rm -f a.mp3.vtt

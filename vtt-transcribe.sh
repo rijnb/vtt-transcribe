@@ -5,6 +5,7 @@
 # Usage: vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
 #        vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 #        vtt-transcribe.sh --set-date WHEN -i FILE...
+#        vtt-transcribe.sh --voices list|trim|rename OLD NEW|forget REGEX
 #
 # The options and -i FILE... can come in any order.
 #
@@ -72,8 +73,8 @@
 #                            not a name: keep 1 name, or the merge exits 1 and keeps the
 #                            directory, so a real name must not contain |. Guesses are
 #                            also written to guesses.json in the directory. Extract only
-#                            reads the library, and without one every name is blank. The
-#                            library is filled by merge, see below.
+#                            reads the library, and without one, or with --voices off,
+#                            every name is blank. The library is filled by merge, see below.
 #                            Special names:
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
@@ -129,16 +130,45 @@
 #                            recording the ones with the least speech, which
 #                            "Not kept: 2 voices (Ann)" reports. The library holds names and
 #                            voiceprints, biometric data that stays on your machine, and the
-#                            SHA-256 of each audio file, no file names; to undo all learning,
-#                            delete voices.json. Learning needs WhisperX: without it, or with
-#                            a library it cannot read, the merge works and warns that nothing
-#                            was learned. An XDG_CONFIG_HOME counts only as an absolute path.
+#                            SHA-256 of each audio file, no file names. To forget 1 person, use
+#                            --voices forget; to undo all learning, delete voices.json. With
+#                            --voices off a merge learns nothing. Learning needs WhisperX:
+#                            without it, or with a library it cannot read, the merge works and
+#                            warns that nothing was learned. An XDG_CONFIG_HOME counts only as
+#                            an absolute path.
 #                            A symlinked voices.json is used where it points; a broken link is
 #                            a library that cannot be used.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
 #                  --force, --no-diarize or a WhisperX option.
+#   -v, --voices MODE
+#                  the voice library, ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json:
+#                  learn     the default: -s extract fills in the names it recognizes, and
+#                            -s merge learns the names you typed
+#                  off       neither: extract leaves every name blank and writes no
+#                            guesses.json, though still voiceprints.json, and merge leaves the
+#                            library alone, so it needs no WhisperX
+#                  Without -s, learn and off change nothing. The other modes are commands of
+#                  their own, which take no -i, -s, --set-date or transcription options and
+#                  need WhisperX's Python, as learning does:
+#                  list      each person, by name, with the number of voiceprints and the
+#                            date the newest was added: "Ann: 2 voiceprints, newest added
+#                            2026-12-08"
+#                  rename OLD NEW
+#                            give the person OLD, the name exactly as list shows it, the name
+#                            NEW. If NEW is in the library already, OLD's voiceprints join
+#                            NEW's, and of those at most 10 stay, the oldest dropped. NEW must
+#                            be a name a merge learns: not empty, not an unknown or uncertain
+#                            name, no | and no = at the start
+#                  forget REGEX
+#                            remove every person whose whole name matches REGEX, a Python
+#                            regular expression in which case counts, and print each removed
+#                            name: Ann removes Ann but not Joanne, and 'Ann.*' removes Ann and
+#                            Anna. A REGEX that matches nobody is an error. Use it when someone
+#                            asks you to delete their voice.
+#                  trim      keep only the newest voiceprint of each person
+#                  A command that fails leaves the library as it was.
 #   -h, --help     show this help
 #
 # Writes ./<FILE name>.vtt, e.g. meeting.mp3 -> ./meeting.mp3.vtt, and nothing else
@@ -170,7 +200,8 @@
 # default), also abbreviated, and so are --version and --python-version (-V, -P), which would
 # print WhisperX's version and no transcript: run whisperx --version for that. The options of
 # this script take their value as the next argument, so --date=WHEN, -d=WHEN and -dWHEN are
-# errors (so is --set-date=WHEN), as is a bare --, and they are not abbreviated: --verb and --speak are errors, too.
+# errors (so are --set-date=WHEN and --voices=MODE), as is a bare --, and they are not abbreviated:
+# --verb, --speak and --voi are errors, too.
 # Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
 # whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
 # is missing, the script lists all that are, with how to install each, and exits 1 before
@@ -207,6 +238,71 @@ die() { warn "$@"; exit 1; }
 
 zmodload zsh/datetime   # strftime
 
+# Sets PY to WhisperX's Python, which runs lib/, or returns 1 with the reason in REPLY.
+find_py() {
+  local wx pyver
+  wx=$(command -v whisperx) || { REPLY="whisperx not found"; return 1; }
+  # The launcher's first line names its Python; a /bin/sh trampoline does not.
+  PY=$(head -n 1 "$wx")
+  PY=${PY#\#!}
+  [[ -x $PY && ${PY:t} == python* ]] || { REPLY="cannot find WhisperX's Python in the first line of $wx"; PY=""; return 1; }
+  # WhisperX installs on Python 3.10, which lacks -P (see CMD below); -I works there.
+  pyver=$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || pyver=""
+  [[ $pyver =~ '^([0-9]+)\.([0-9]+)$' ]] || { REPLY="cannot run WhisperX's Python, $PY"; PY=""; return 1; }
+  (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) || {
+    REPLY="WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with: uv tool install --python 3.12 whisperx"
+    PY=""; return 1
+  }
+}
+# What is missing, with how to install it: the lines of the report that missing_exit prints.
+NL=$'\n    '
+whisperx_missing() {
+  if command -v uv >/dev/null; then
+    print -r -- "whisperx not found. Install it with:${NL}uv tool install --python 3.12 whisperx"
+  else
+    print -r -- "whisperx not found, and uv, which installs it, is missing too. Install uv first with:${NL}brew install uv \
+(or see https://docs.astral.sh/uv/getting-started/installation/), then install whisperx with:${NL}uv tool install --python 3.12 whisperx"
+  fi
+}
+lib_missing() {
+  print -r -- "$LIB/$1 not found. The script needs the lib/ directory of its repository next to it. \
+Install it by cloning the repository and linking the script, not by copying it:${NL}git clone https://github.com/rijnb/vtt-transcribe.git\
+${NL}ln -s \"\$PWD/vtt-transcribe/vtt-transcribe.sh\" ~/bin/vtt-transcribe.sh"
+}
+missing=()
+# Everything in missing, at once, and exit 1; nothing when nothing is missing.
+missing_exit() {
+  (( ${#missing} )) || return 0
+  warn "cannot start, missing:"
+  print -ru2 -l -- "${(@)missing/#/  }"
+  exit 1
+}
+
+# The name rules of speakers.txt, which merge reads and --voices rename checks a new name against.
+# Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
+# lower case against the whole name. Add more here. Also unknown: a number, a run of only
+# ?, . or -, and a raw label such as SPEAKER_01.
+typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a none nobody anonymous anon unk tbd someone
+  onbekend spreker persoon niemand)
+UNKNOWN_RE='^(('${(j:|:)UNKNOWN_WORDS}')([[:space:]]+[0-9]+)?|[0-9]+|\?+|\.+|-+|speaker_[0-9]+)$'
+
+# Sets REPLY to unknown, uncertain (a name that ends in ?, such as "Ann?") or named.
+classify_name() {
+  setopt local_options extended_glob
+  local base
+  if [[ ${1:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown
+  elif [[ $1 == *'?' ]]; then
+    base=${1%%[[:space:]?]#}
+    if [[ -z $base || ${base:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown; else REPLY=uncertain; fi
+  else REPLY=named
+  fi
+}
+
+# A name that was filled in from the voice library is followed by this marker in speakers.txt:
+# "Ann (guess 0.84)". When 2 people are about as likely, both are in it: "Ann|Bob (guess 0.62|0.58)".
+# The merge reads the same forms, see GUESS_RE, and a name with a | is not a name but a choice.
+GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+(\|[0-9]+\.[0-9]+)?\)$'
+
 # -h anywhere shows the help, even after an argument that would be an error.
 if (( $# == 0 )) || (( ${argv[(I)(-h|--help)]} )); then
   usage
@@ -237,9 +333,8 @@ check_reserved() {
   # This script's own options take their value as the next argument, or none.
   case $1 in
     --) die "--: put input files after -i; a name that starts with - is given as ./-name" ;;
-    -v) die "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" ;;
-    --date=*|--speakers=*|--input=*|--set-date=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
-    -[dsi]?*) die "$1: write ${1[1,2]} ${${${1#-?}#=}:-VALUE}" ;;   # -d=relative, -drelative
+    --date=*|--speakers=*|--input=*|--set-date=*|--voices=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
+    -[dsiv]?*) die "$1: write ${1[1,2]} ${${${1#-?}#=}:-VALUE}" ;;   # -d=relative, -drelative
     --verbose=*|--cpu=*|--gpu=*|--force=*|--no-diarize=*) die "$1: $stem takes no value" ;;
   esac
   [[ $stem != -[of]* ]] || die "$stem is set by this script"
@@ -259,7 +354,7 @@ check_reserved() {
   # WhisperX finds ambiguous is also refused. No exact WhisperX option is a prefix of ours.
   # --se stays WhisperX's --segment_resolution; --set-date is refused from --set.
   if (( ${#stem} >= 4 )) && [[ $stem == --* ]]; then
-    for name in --input --speakers --date --force --no-diarize --cpu --gpu --help --set-date; do
+    for name in --input --speakers --date --force --no-diarize --cpu --gpu --help --set-date --voices; do
       [[ $name == --set-date ]] && (( ${#stem} < 5 )) && continue
       [[ $stem == $name ]] || [[ $name != $stem* ]] || die "$stem: write $name"
     done
@@ -295,6 +390,8 @@ DIARIZE=1
 VERBOSE=0
 WHEN=                # --date, empty if not given, which means auto
 SET_WHEN=            # --set-date
+VOICES=              # --voices: empty or learn, off, or a command of its own, see manage_voices
+VOICE_ARGS=()        # the values of that command: OLD and NEW, or REGEX
 while (( $# )); do
   case $1 in
     -i|--input)
@@ -310,6 +407,20 @@ while (( $# )); do
       (( $# > 1 )) || die "$1 needs a value"
       set_mode "$2"
       OPTS+=("$2"); shift ;;
+    -v|--voices)
+      (( $# > 1 )) || die "$1 needs a value"
+      [[ -z $VOICES || $VOICES == $2 && $2 == (learn|off) ]] || die "--voices is given twice, as $VOICES and as $2"
+      VOICES=$2
+      integer nvalues=1   # the mode and the values after it
+      case $2 in
+        learn|off|list|trim) ;;
+        forget) nvalues=2; need="a REGEX" ;;
+        rename) nvalues=3; need="OLD and NEW" ;;
+        *) die "--voices wants learn, off, list, rename, forget or trim, not: $2" ;;
+      esac
+      (( $# > nvalues )) || die "$1 $2 needs $need"
+      VOICE_ARGS=("${(@)argv[3,nvalues+1]}")
+      OPTS+=("${(@)argv[2,nvalues+1]}"); shift $nvalues ;;
     --set-date)
       (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"
       [[ $MODE != set-date ]] || die "--set-date is given twice"
@@ -337,6 +448,44 @@ while (( $# )); do
   esac
   shift
 done
+
+# Dies unless $1 is a name that merge reads as a real name in speakers.txt, so that the library
+# learns it and extract can write it there again.
+check_new_name() {
+  local what="--voices rename: \"$1\""
+  [[ -n ${1//[[:space:]]/} ]] || die "--voices rename: NEW is empty"
+  [[ $1 != [[:space:]]* && $1 != *[[:space:]] ]] || die "$what starts or ends with a space"
+  [[ $1 != *[[:cntrl:]]* ]] || die "$what has a control character"
+  [[ $1 != '='* ]] || die "$what starts with =, which speakers.txt reads as the same person as a speaker"
+  [[ $1 != *'|'* ]] || die "$what has a |, which speakers.txt reads as a choice between names"
+  [[ ! $1 =~ $GUESS_RE ]] || die "$what ends in a (guess N.NN) marker, which merge drops"
+  classify_name "$1"
+  [[ $REPLY != unknown ]] || die "$what means an unknown speaker, and the library never learns one"
+  [[ $REPLY != uncertain ]] || die "$what is an uncertain name, and the library never learns one"
+}
+
+# --voices list, rename, forget and trim work on the voice library alone (see lib/voices.py), so
+# they take no input files and no other mode. They run with WhisperX's Python, as learning does.
+manage_voices() {
+  setopt local_options no_multios   # else stdout goes to the pipe below as well as to fd 3
+  local line
+  local -a extra=($TRANSCRIBE_OPTS)
+  [[ $MODE != set-date ]] || extra=(--set-date $extra)
+  [[ $MODE == (transcribe|set-date) ]] || extra=(--speakers $extra)
+  (( ! ${#FILES} )) || extra=(-i $extra)
+  (( ! ${#extra} )) || die "--voices $VOICES works on the voice library alone, so it takes no: ${extra[*]}"
+  [[ $VOICES != rename ]] || check_new_name "$VOICE_ARGS[2]"
+  command -v whisperx >/dev/null || missing+=("$(whisperx_missing)")
+  [[ -f $LIB/voices.py ]] || missing+=("$(lib_missing voices.py)")
+  missing_exit
+  find_py || die "--voices $VOICES runs on WhisperX's Python: $REPLY"
+  # The report goes to stdout as it is; voices.py's warnings and errors, 1 per line, become ours.
+  { "$PY" -P "$LIB/voices.py" $VOICES "${VOICE_ARGS[@]}" "$LIBRARY" 2>&1 >&3 3>&- |
+      while IFS= read -r line; do warn "$line"; done } 3>&1
+}
+if [[ $VOICES == (list|rename|forget|trim) ]]; then
+  manage_voices && exit 0 || exit 1
+fi
 
 (( ${#FILES} )) || die "no input files; give them with -i FILE... (try --help)"
 FILE=$FILES[1]
@@ -428,22 +577,6 @@ fi
 PY=""
 (( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
 unset VTT_TRANSCRIBE_PY
-# Sets PY to WhisperX's Python, which runs lib/, or returns 1 with the reason in REPLY.
-find_py() {
-  local wx pyver
-  wx=$(command -v whisperx) || { REPLY="whisperx not found"; return 1; }
-  # The launcher's first line names its Python; a /bin/sh trampoline does not.
-  PY=$(head -n 1 "$wx")
-  PY=${PY#\#!}
-  [[ -x $PY && ${PY:t} == python* ]] || { REPLY="cannot find WhisperX's Python in the first line of $wx"; PY=""; return 1; }
-  # WhisperX installs on Python 3.10, which lacks -P (see CMD below); -I works there.
-  pyver=$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || pyver=""
-  [[ $pyver =~ '^([0-9]+)\.([0-9]+)$' ]] || { REPLY="cannot run WhisperX's Python, $PY"; PY=""; return 1; }
-  (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) || {
-    REPLY="WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with: uv tool install --python 3.12 whisperx"
-    PY=""; return 1
-  }
-}
 if transcribes; then
   if (( DIARIZE )); then
     # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
@@ -457,42 +590,24 @@ if transcribes; then
   fi
   # Everything that is missing is reported at once, with how to install it. ffmpeg is always
   # needed: WhisperX decodes the audio with it.
-  missing=()
-  nl=$'\n    '
-  if [[ -z $PY ]] && ! command -v whisperx >/dev/null; then
-    if command -v uv >/dev/null; then
-      missing+=("whisperx not found. Install it with:${nl}uv tool install --python 3.12 whisperx")
-    else
-      missing+=("whisperx not found, and uv, which installs it, is missing too. Install uv first with:${nl}brew install uv \
-(or see https://docs.astral.sh/uv/getting-started/installation/), then install whisperx with:${nl}uv tool install --python 3.12 whisperx")
-    fi
-  fi
+  if [[ -z $PY ]] && ! command -v whisperx >/dev/null; then missing+=("$(whisperx_missing)"); fi
   command -v ffmpeg >/dev/null ||
-    missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${nl}brew install ffmpeg")
+    missing+=("ffmpeg not found (WhisperX decodes audio with it). Install it with:${NL}brew install ffmpeg")
   libfiles=(whisperx_run.py)
   [[ $MODE != extract ]] || libfiles+=(voices.py)
   for lf in $libfiles; do
-    if [[ ! -f $LIB/$lf ]]; then
-      missing+=("$LIB/$lf not found. The script needs the lib/ directory of its repository next to it. \
-Install it by cloning the repository and linking the script, not by copying it:${nl}git clone https://github.com/rijnb/vtt-transcribe.git\
-${nl}ln -s \"\$PWD/vtt-transcribe/vtt-transcribe.sh\" ~/bin/vtt-transcribe.sh")
-      break
-    fi
+    if [[ ! -f $LIB/$lf ]]; then missing+=("$(lib_missing $lf)"); break; fi
   done
   alt=--no-diarize   # the way out without a token, but extract refuses it
   [[ $MODE != extract ]] || alt=""
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
   if (( DIARIZE )) && [[ -z ${HF_TOKEN:-} ]]; then
     accept=""
-    [[ -e $MODEL ]] || accept=", accept the conditions at${nl}https://huggingface.co/$MODEL"
-    missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${nl}https://huggingface.co/settings/tokens$accept, \
-then run: export HF_TOKEN=<the token>${alt:+${nl}Or use $alt.}")
+    [[ -e $MODEL ]] || accept=", accept the conditions at${NL}https://huggingface.co/$MODEL"
+    missing+=("HF_TOKEN is not set (speaker separation needs it). Create a read token at${NL}https://huggingface.co/settings/tokens$accept, \
+then run: export HF_TOKEN=<the token>${alt:+${NL}Or use $alt.}")
   fi
-  if (( ${#missing} )); then
-    warn "cannot start, missing:"
-    print -ru2 -l -- "${(@)missing/#/  }"
-    exit 1
-  fi
+  missing_exit
   if [[ -z $PY ]]; then
     find_py || die "$REPLY"
     # One Python check of the diarization model: the hub's access, for a name, and where the
@@ -668,11 +783,6 @@ cut_clips() {
   done <<< $plan
 }
 
-# A name that was filled in from the voice library is followed by this marker in speakers.txt:
-# "Ann (guess 0.84)". When 2 people are about as likely, both are in it: "Ann|Bob (guess 0.62|0.58)".
-# The merge reads the same forms, see GUESS_RE, and a name with a | is not a name but a choice.
-GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+(\|[0-9]+\.[0-9]+)?\)$'
-
 # The names the voice library guesses, in GUESSED: speaker number -> "Ann (guess 0.84)". Matches the
 # voiceprints of this recording (see write_voiceprints) with $LIBRARY, and writes guesses.json
 # next to them. Nothing to match, no library or no guess leaves GUESSED empty without a word; a
@@ -681,6 +791,7 @@ typeset -A GUESSED
 match_voices() {
   setopt local_options extended_glob
   local stage="$WORK/speakers" msgs line
+  [[ $VOICES != off ]] || return 0
   # -L too: a broken symlink is not a missing library but one that cannot be used, a warning.
   [[ -f $stage/voiceprints.json ]] && [[ -e $LIBRARY || -L $LIBRARY ]] || return 0
   # voices.py says 1 problem per line, which become warnings.
@@ -747,25 +858,6 @@ write_voiceprints() {
     warn "no voiceprints for $FILE; the transcript and the clips are fine, but this recording cannot be matched or learned from"
 }
 
-# Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
-# lower case against the whole name. Add more here. Also unknown: a number, a run of only
-# ?, . or -, and a raw label such as SPEAKER_01.
-typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a none nobody anonymous anon unk tbd someone
-  onbekend spreker persoon niemand)
-UNKNOWN_RE='^(('${(j:|:)UNKNOWN_WORDS}')([[:space:]]+[0-9]+)?|[0-9]+|\?+|\.+|-+|speaker_[0-9]+)$'
-
-# Sets REPLY to unknown, uncertain (a name that ends in ?, such as "Ann?") or named.
-classify_name() {
-  setopt local_options extended_glob
-  local base
-  if [[ ${1:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown
-  elif [[ $1 == *'?' ]]; then
-    base=${1%%[[:space:]?]#}
-    if [[ -z $base || ${base:l} =~ $UNKNOWN_RE ]]; then REPLY=unknown; else REPLY=uncertain; fi
-  else REPLY=named
-  fi
-}
-
 # A reference to another speaker: =N, or =N? when uncertain. match[1] is N, match[2] the ?s.
 REF_RE='^=[[:space:]]*([0-9]+)([[:space:]]*\?+)?$'
 
@@ -799,7 +891,7 @@ vtt_of_file() {
 # never fails the merge: a problem, such as no WhisperX to run it, is a warning.
 learn_voices() {
   local line
-  [[ -f $1/voiceprints.json ]] || return 0
+  [[ $VOICES != off && -f $1/voiceprints.json ]] || return 0
   if [[ -z $PY ]] && ! find_py; then warn "voices: nothing learned, as learning needs WhisperX's Python: $REPLY"; return 0; fi
   [[ -f $LIB/voices.py ]] || { warn "voices: nothing learned: $LIB/voices.py not found"; return 0; }
   # The report goes to stdout as it is; voices.py's warnings, 1 per line, become ours.

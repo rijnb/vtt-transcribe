@@ -33,7 +33,7 @@ WEBVTT - 2026-12-08
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no access check. The script refuses a model that runs on pyannoteAI's servers, because that uploads the audio, and it turns off pyannote's usage reports. With `--no-diarize` you need no token.
 - `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, `-s extract` cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
 
-If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) and `--set-date` need none of these.
+If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) and `--set-date` need none of these. A merge learns voices with WhisperX's Python, and warns when it cannot, and the `--voices` commands need that Python.
 
 ## Install
 
@@ -52,6 +52,7 @@ Link the script, do not copy it. The script finds the `lib/` directory next to i
 vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
 vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 vtt-transcribe.sh --set-date WHEN -i FILE...
+vtt-transcribe.sh --voices list|trim|rename OLD NEW|forget REGEX
 ```
 
 The options and `-i FILE...` can come in any order. A FILE is any audio or video file that WhisperX reads, such as mp3, m4a, wav, or mp4. Every argument that is not an option or the value of one is an error: input files always follow `-i`.
@@ -62,10 +63,11 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
 | `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for when the recording started, or `relative` (or `none`) for times from 00:00. `auto` is the default. It takes the `creation_time` tag of an m4a, mp4 or mov file, read with `ffprobe`, in local time. Without the tag it takes the file's birth time, but only if that is not later than its modification time. A copy or a download without the tag has the time it was copied as its birth time, so give `-d` for one. If neither can be used, the default `auto` warns and uses `relative`, and an explicit `-d auto` is an error. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. A day the calendar does not have, such as `2024-02-30`, is an error. |
 | `--set-date WHEN` | Doesn't transcribe: moves every cue of a VTT that is already written by the same amount, so that the first cue is at `WHEN`. Use it when `-d auto` picked the wrong start, or when you forgot `-d`. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"` or `relative`, which puts the first cue at 00:00:00.000. `auto` is an error. `WHEN` is the time of the first cue, which is the first speech and usually a few seconds after the recording starts, not the start of the recording. A date goes into the header line as `WEBVTT - YYYY-MM-DD`, `relative` makes it `WEBVTT`, and a `WHEN` without a date keeps it. The script moves `original.vtt` in the `.speakers` directory too, so a later merge keeps the new times. Hours go on past 24. A cue that would start before 00:00:00.000 is an error, and nothing is written. The FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. It needs no `whisperx`, `ffmpeg` or `HF_TOKEN`, takes no transcription options, and excludes `-s` and `-d`. |
-| `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
+| `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is short for `--voices`, not for `--verbose`. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
 | `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, teaches the [voice library](#the-voice-library) the named voices, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
+| `-v MODE`, `--voices MODE` | What to do with the [voice library](#the-voice-library). `learn`, the default, lets extract fill in the names it recognizes and lets merge learn the names you typed. `off` does neither: extract leaves every name blank and writes no `guesses.json`, though it still writes `voiceprints.json`, and merge leaves the library alone. Without `-s`, `learn` and `off` change nothing. `list`, `rename OLD NEW`, `forget REGEX` and `trim` are commands of their own, see [Managing the voice library](#managing-the-voice-library). |
 | `-h`, `--help` | Show the help. |
 
 Everything else goes to WhisperX. An option you give to WhisperX takes the next argument as its value, except `--no_align`, `--return_char_alignments`, `--speaker_embeddings`, and `--suppress_numerals`, which take none. That is how the script tells a value from a stray file name.
@@ -177,9 +179,55 @@ A speaker is learned when its name is a real name and it has at least 10 seconds
 
 The library knows each voiceprint by its recording and label. So every merge first removes the voiceprints of this recording, then adds the ones it learns. Merging again after you correct a name moves the voiceprint to the right person, a name you change to `?`, `Anna?` or empty loses its voiceprint again, and the same merge twice leaves the same library. A merge that exits 1 because some speaker has no name yet still learns from the others. A person keeps at most 10 voiceprints. When a merge adds an 11th, the oldest of another recording goes, so the voices you just named stay. Only when 1 recording has more than 10 labels of 1 person do some of its own go: the ones with the least speech, then the highest speaker numbers. The merge then prints a line such as `Not kept: 2 voices (Anna), as a person keeps at most 10`, and the `Learned` line counts only the voiceprints the library holds.
 
-The library holds, for each person, the name and the voiceprints. A voiceprint is 256 numbers, the seconds of speech, the date it was added, the speaker label, and the SHA-256 of the audio file's contents. It holds no file names and no audio. Voiceprints are biometric data: the library stays on your machine, with mode 600 in a directory of mode 700. Do not share or commit it. Before you use it on other people's voices, check what your employer's privacy rules say. To undo all learning, delete `voices.json`. The next merge starts a new one.
+The library holds, for each person, the name and the voiceprints. A voiceprint is 256 numbers, the seconds of speech, the date it was added, the speaker label, and the SHA-256 of the audio file's contents. It holds no file names and no audio. Voiceprints are biometric data: the library stays on your machine, with mode 600 in a directory of mode 700. Do not share or commit it. Before you use it on other people's voices, check what your employer's privacy rules say. To remove 1 person, use `--voices forget`, see below. To undo all learning, delete `voices.json`. The next merge starts a new one. With `--voices off`, a merge learns nothing and an extract fills in no names.
 
 Learning runs with WhisperX's Python. Without WhisperX, or when the library cannot be read, the merge still writes the VTT, warns that nothing was learned and why, and leaves the library as it was. A recording extracted before `voiceprints.json` existed teaches nothing, without a warning. 2 merges at the same time wait for each other, and a merge that is stopped leaves the old library or the new one, never a part of one.
+
+### Managing the voice library
+
+4 commands show and change the library. They work on the library alone, so they take no `-i`, no `-s`, no `--set-date` and no transcription options. Like learning, they run with WhisperX's Python.
+
+```sh
+vtt-transcribe.sh --voices list
+vtt-transcribe.sh --voices rename OLD NEW
+vtt-transcribe.sh --voices forget REGEX
+vtt-transcribe.sh --voices trim
+```
+
+`list` shows each person, sorted by name, with the number of voiceprints and the date the newest was added. An empty or missing library gives `The voice library is empty: <path>`.
+
+```
+$ vtt-transcribe.sh --voices list
+Anna: 2 voiceprints, newest added 2026-12-08
+Joanne: 1 voiceprint, newest added 2026-11-02
+Pieter: 3 voiceprints, newest added 2026-12-05
+```
+
+`rename OLD NEW` gives a person another name. OLD must be the name exactly as `list` shows it. If NEW is in the library already, OLD's voiceprints join NEW's, which is how you put together 1 person that the library knows under 2 names. A person keeps at most 10 voiceprints, so a join over 10 drops the oldest and says how many. NEW must be a name that a merge learns: not empty, not an unknown name such as `?` or `guest 2`, not uncertain such as `Anna?`, without a `|`, without spaces around it and not starting with `=`.
+
+```
+$ vtt-transcribe.sh --voices rename "Anna B" Anna
+Renamed: Anna B to Anna, who has 3 voiceprints now
+```
+
+`forget REGEX` removes every person whose whole name matches REGEX, and prints each name it removed. REGEX is a Python regular expression, and case counts. As it must match the whole name, `Ann` removes Ann but not Joanne or Anna, and `'Ann.*'` removes Ann and Anna. Quote a REGEX with special characters, so that the shell leaves it alone. A REGEX that matches nobody, or that is not valid, is an error and changes nothing.
+
+```
+$ vtt-transcribe.sh --voices forget 'Ann.*'
+Forgot: Ann (1 voiceprint)
+Forgot: Anna (3 voiceprints)
+```
+
+This is how to honor a request to delete someone's voice: `--voices forget` with their name removes every voiceprint of that person. Their name and voice can still be in a `.speakers` directory that you have not merged yet, in `voiceprints.json` there, and in the VTT files, so delete those too if the request covers them.
+
+`trim` keeps only the newest voiceprint of each person, by the date it was added, and of 2 on the same day the one added last. It says how many it removed.
+
+```
+$ vtt-transcribe.sh --voices trim
+Trimmed: 3 voiceprints removed; each person keeps only the newest
+```
+
+A command that fails, such as a `rename` of a name that is not in the library or a library that cannot be read, exits 1 and leaves the library as it was. The commands write the library as a merge does, so a command and a merge at the same time wait for each other.
 
 ### Pass options to WhisperX
 
@@ -191,7 +239,7 @@ vtt-transcribe.sh -i call.mp3 --min_speakers 2 --max_speakers 2
 vtt-transcribe.sh --model medium -i talk.wav
 ```
 
-The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--device`, as `--cpu` and `--gpu` choose the device, `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. `--version` and `--python-version` (and `-V` and `-P`) are errors too: WhisperX would print its version and write no transcript, so run `whisperx --version` for that. The options of this script take their value as the next argument, so `--date=relative`, `--set-date=relative`, `-d=relative` and `-drelative` are errors (write `-d relative`), and so is a bare `--`. They are not abbreviated either, so `--verb` is an error (write `--verbose`), and so is `--speak` (write `--speakers`): WhisperX would read it as its own `--speaker_embeddings`. The same goes for any abbreviation, from 2 letters after the `--`, of `--input`, `--speakers`, `--date`, `--force`, `--no-diarize`, `--cpu`, `--gpu` and `--help`, and from 3 letters after the `--` of `--set-date`, so that `--se` still reaches WhisperX's `--segment_resolution`. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
+The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_format`, and `--print_progress` are errors. So are `--device`, as `--cpu` and `--gpu` choose the device, `--hf_token`, as the token comes from `HF_TOKEN`, which keeps it out of `ps`, and `--diarize`, as speaker separation is on by default. `--version` and `--python-version` (and `-V` and `-P`) are errors too: WhisperX would print its version and write no transcript, so run `whisperx --version` for that. The options of this script take their value as the next argument, so `--date=relative`, `--set-date=relative`, `-d=relative` and `-drelative` are errors (write `-d relative`), and so is a bare `--`. They are not abbreviated either, so `--verb` is an error (write `--verbose`), and so is `--speak` (write `--speakers`): WhisperX would read it as its own `--speaker_embeddings`. The same goes for `--voices=list` and `-vlist`, and for any abbreviation, from 2 letters after the `--`, of `--input`, `--speakers`, `--date`, `--force`, `--no-diarize`, `--cpu`, `--gpu`, `--voices` and `--help`, and from 3 letters after the `--` of `--set-date`, so that `--se` still reaches WhisperX's `--segment_resolution`. WhisperX accepts any unique abbreviation of an option and the `--option=value` form, so the script refuses those too, such as `--output_d` or `-fsrt`.
 
 ## Progress and failures
 

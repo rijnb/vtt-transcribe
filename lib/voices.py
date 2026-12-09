@@ -61,6 +61,22 @@
 # VOICEPRINTS or the library cannot be used. A person or voiceprint in the library that it
 # cannot read is kept as it is.
 #
+#   python -P lib/voices.py list LIBRARY
+#   python -P lib/voices.py rename OLD NEW LIBRARY
+#   python -P lib/voices.py forget REGEX LIBRARY
+#   python -P lib/voices.py trim LIBRARY
+#
+# The commands of --voices, see docs/voice-library-plan.md, "Managing the library". list prints
+# each person, by name, as "Ann: 2 voiceprints, newest added 2026-12-08", or "The voice library
+# is empty: LIBRARY". rename gives the person OLD, matched exactly, the name NEW; if NEW is in the
+# library, OLD's voiceprints join NEW's, at most CAP, the oldest dropped as learn drops them.
+# forget removes every person whose whole name REGEX, a Python regular expression, matches, and
+# prints each one. trim keeps the newest voiceprint of each person, by "added", on the same day
+# the later in the list. The script has checked NEW against the name rules of speakers.txt. They
+# write the library as learn does, under the lock and only when it changes, and print what they
+# did on stdout. A library that cannot be used, an OLD that is not in it, a REGEX that matches
+# nobody or is not valid: exit 1, the reason on stderr, the library as it was.
+#
 # The file imports only the standard library, so -P keeps this directory off sys.path.
 
 import datetime
@@ -361,6 +377,12 @@ def guess_lines(path, warn):
     return [f"{n}\t{found[n]}" for n in sorted(found)], None
 
 
+def added_of(vp):
+    """The "added" date of a voiceprint, "" when it has none, so it sorts as the oldest."""
+    added = vp.get("added")
+    return added if isinstance(added, str) else ""
+
+
 def capped(prints, recording):
     """prints with usable voiceprints dropped until CAP remain.
 
@@ -368,17 +390,12 @@ def capped(prints, recording):
     the list. This recording's own, which the merge just named, go last: the one with the
     fewest seconds first, then the highest label. Which of them stay so depends on the
     recording alone, not on when each was added, and the same merge twice keeps the same ones.
-    A voiceprint that is not usable never counts and stays.
+    A voiceprint that is not usable never counts and stays. recording None: all are of others.
     """
     usable = [i for i, vp in enumerate(prints) if usable_voiceprint(vp)]
     if len(usable) <= CAP:
         return prints
-
-    def added(i):
-        added = prints[i].get("added")
-        return added if isinstance(added, str) else ""
-
-    others = sorted((i for i in usable if source_of(prints[i])[0] != recording), key=lambda i: (added(i), i))
+    others = sorted((i for i in usable if source_of(prints[i])[0] != recording), key=lambda i: (added_of(prints[i]), i))
     best_own = sorted((i for i in usable if source_of(prints[i])[0] == recording),
                       key=lambda i: (-prints[i]["seconds"], label_order(source_of(prints[i])[1])))
     drop = set((others + best_own[::-1])[:len(usable) - CAP])
@@ -518,6 +535,59 @@ def report(old, new, recording, learned, corrections):
     return lines
 
 
+class Refused(Exception):
+    """A change that update_library does not make, with the reason."""
+
+
+def update_library(library_path, change):
+    """Apply change to the library and write the result. Returns (change's result, None), or
+    (None, the reason the library stays as it was).
+
+    change(data) returns (new data, result), or raises Refused. Without a library file it runs on an
+    empty library first, and when that changes nothing it is the answer and nothing is made, the
+    directory neither. Else it runs under an exclusive lock on LIBRARY.lock, held from the read to
+    the rename, so 2 changes at once cannot lose each other's. The library is written atomically,
+    mode 600 in a directory of mode 700, and only when it changes. A LIBRARY that is a symlink is
+    written where it points, with the lock next to that file.
+    """
+    if broken_symlink(library_path):
+        return None, f"cannot use the voice library {library_path}: broken symlink"
+    try:
+        if not os.path.lexists(library_path):
+            empty = {"version": VERSION, "people": []}
+            new, result = change(empty)
+            if new == empty:
+                return result, None
+        directory = os.path.dirname(library_path) or "."
+        try:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            os.chmod(directory, 0o700)   # it holds voiceprints, which are biometric data
+            # A symlinked library is written where it points, so the link stays a link and the
+            # lock is the same for every link to it.
+            real = os.path.realpath(library_path)
+            lock = os.open(real + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as e:
+            return None, f"cannot use the directory of the voice library, {directory}: {e}"
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError as e:   # a file system without locks
+                return None, f"cannot lock {real}.lock: {e}"
+            data, reason = load_library(real)
+            if reason:
+                return None, f"cannot use the voice library {library_path}: {reason}"
+            new, result = change(data)
+            if new != data:
+                reason = write_json(real, new)
+                if reason:
+                    return None, reason
+        finally:
+            os.close(lock)
+    except Refused as e:
+        return None, str(e)
+    return result, None
+
+
 def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn):
     """Learn into the library. Returns (the report lines, None), or (None, why nothing was learned)."""
     recording, speakers, reason = read_speakers(voiceprints_path, "learned")
@@ -528,67 +598,158 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
     except OSError as e:
         return None, f"cannot read {states_path}: {e}"
     guesses = read_guesses(guesses_path, warn)
-    if broken_symlink(library_path):
-        return None, f"cannot use the voice library {library_path}: broken symlink"
     today = datetime.date.today().isoformat()
-    empty = {"version": VERSION, "people": []}
-    if not os.path.lexists(library_path) and not learn(empty, recording, speakers, states, guesses, today)[1]:
-        return [], None   # no library, and nothing to start one with
-    directory = os.path.dirname(library_path) or "."
-    try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        os.chmod(directory, 0o700)   # it holds voiceprints, which are biometric data
-        # A symlinked library is written where it points, so the link stays a link and the
-        # lock is the same for every link to it.
-        real = os.path.realpath(library_path)
-        lock = os.open(real + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
-    except OSError as e:
-        return None, f"cannot use the directory of the voice library, {directory}: {e}"
-    try:
-        # Held from the read to the rename, so 2 merges at once cannot lose each other's voices.
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        except OSError as e:   # a file system without locks
-            return None, f"cannot lock {real}.lock: {e}"
-        data, reason = load_library(real)
-        if reason:
-            return None, f"cannot use the voice library {library_path}: {reason}"
+
+    def change(data):
         new, learned, corrections = learn(data, recording, speakers, states, guesses, today)
-        if new == data:
-            return [], None   # as the same merge again: nothing to write, and nothing to report
-        reason = write_json(real, new)
-        if reason:
-            return None, reason
-    finally:
-        os.close(lock)
-    return report(data, new, recording, learned, corrections), None
+        # The same merge again changes nothing, and has nothing to report.
+        return new, report(data, new, recording, learned, corrections) if new != data else []
+    return update_library(library_path, change)
+
+
+def count(n, what):
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def by_name(names):
+    """Names in the order list shows them: case ignored, then exactly."""
+    return sorted(names, key=lambda name: (name.casefold(), name))
+
+
+def voiceprints_by_name(data):
+    """{name: the usable voiceprints of every person entry of that name}, and the number of
+    person and voiceprint entries that are not usable."""
+    people, skipped = {}, 0
+    for person in data["people"]:
+        name = person_name(person)
+        if name is None:
+            skipped += 1
+            continue
+        prints = people.setdefault(name, [])
+        for vp in person["voiceprints"]:
+            if usable_voiceprint(vp):
+                prints.append(vp)
+            else:
+                skipped += 1
+    return people, skipped
+
+
+def list_library(path, warn):
+    """The lines of list, or (None, the reason the library cannot be used)."""
+    data, reason = load_library(path)
+    if reason:
+        return None, f"cannot use the voice library {path}: {reason}"
+    people, skipped = voiceprints_by_name(data)
+    if skipped:
+        warn(f"the voice library {path} has {skipped} invalid entries, which are not listed")
+    lines = []
+    for name in by_name(people):
+        dates = [added_of(vp) for vp in people[name] if added_of(vp)]
+        lines.append(f"{name}: {count(len(people[name]), 'voiceprint')}" + (f", newest added {max(dates)}" if dates else ""))
+    return lines or [f"The voice library is empty: {path}"], None
+
+
+def rename(data, old, new):
+    """The library with the person old named new: (new data, the report lines).
+
+    Every person entry named old or new becomes 1 entry named new, in the place of the 1st entry
+    named new, else of old: new's voiceprints, then old's. Joined, it keeps at most CAP, the oldest
+    dropped as capped() drops another recording's.
+    """
+    named = {i: person_name(p) for i, p in enumerate(data["people"]) if person_name(p) in (old, new)}
+    olds = [i for i, name in named.items() if name == old]
+    news = [i for i, name in named.items() if name == new]
+    if not olds:
+        raise Refused(f'nobody in the voice library is called "{old}"; see --voices list')
+    if old == new:
+        raise Refused(f'"{old}" is already called "{new}"')
+    target = (news or olds)[0]
+    prints = [vp for i in news + olds for vp in data["people"][i]["voiceprints"]]
+    if len(news) + len(olds) > 1:
+        prints = capped(prints, None)
+    people = [{**p, "name": new, "voiceprints": prints} if i == target else p
+              for i, p in enumerate(data["people"]) if i == target or i not in named]
+    lines = [f"Renamed: {old} to {new}"]
+    if news:
+        total = sum(len(data["people"][i]["voiceprints"]) for i in news + olds)
+        lines[0] += f", who has {count(sum(usable_voiceprint(vp) for vp in prints), 'voiceprint')} now"
+        if total > len(prints):
+            lines.append(f"Not kept: {count(total - len(prints), 'voiceprint')}, the oldest, as a person keeps at most {CAP}")
+    return {**data, "people": people}, lines
+
+
+def forget(data, pattern):
+    """The library without the people whose whole name pattern matches: (new data, the report lines)."""
+    try:
+        regex = re.compile(pattern)
+    except re.error as e:
+        raise Refused(f'"{pattern}" is not a valid regular expression: {e}')
+    gone = {i for i, p in enumerate(data["people"]) if person_name(p) is not None and regex.fullmatch(person_name(p))}
+    if not gone:
+        raise Refused(f'no name in the voice library matches "{pattern}" as a whole; see --voices list')
+    people, _ = voiceprints_by_name({"people": [data["people"][i] for i in gone]})
+    lines = [f"Forgot: {name} ({count(len(people[name]), 'voiceprint')})" for name in by_name(people)]
+    return {**data, "people": [p for i, p in enumerate(data["people"]) if i not in gone]}, lines
+
+
+def trim(data):
+    """The library with only the newest voiceprint of each person: (new data, the report lines).
+
+    Newest is by "added", on the same day the later in the list. A voiceprint that is not usable
+    stays, as it does not count, and so does a person entry that person_name() cannot read.
+    """
+    people, removed = [], 0
+    for person in data["people"]:
+        prints = person["voiceprints"] if person_name(person) is not None else []
+        usable = [i for i, vp in enumerate(prints) if usable_voiceprint(vp)]
+        if len(usable) > 1:
+            newest = max(usable, key=lambda i: (added_of(prints[i]), i))
+            removed += len(usable) - 1
+            person = {**person, "voiceprints": [vp for i, vp in enumerate(prints) if i == newest or i not in usable]}
+        people.append(person)
+    if not removed:
+        return data, ["Nothing to trim: nobody has more than 1 voiceprint"]
+    return {**data, "people": people}, [f"Trimmed: {count(removed, 'voiceprint')} removed; each person keeps only the newest"]
 
 
 def main(argv):
+    if argv[1:2] in (["learn"], ["rename"], ["forget"], ["trim"]):
+        # A signal ends a write through the finally clauses, which remove the temporary file:
+        # the library is then the old one or, once renamed, the new one.
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, lambda n, _: sys.exit(128 + n))
+    warn = lambda msg: print(msg, file=sys.stderr)
+    lines = None
     if len(argv) == 5 and argv[1] == "voiceprints":
         reason = voiceprints(argv[2], argv[3], argv[4])
     elif len(argv) == 5 and argv[1] == "match":
         reason = match(argv[2], argv[3], argv[4])
     elif len(argv) == 3 and argv[1] == "guess-lines":
-        lines, reason = guess_lines(argv[2], lambda msg: print(msg, file=sys.stderr))
-        if lines:
-            print("\n".join(lines))
+        lines, reason = guess_lines(argv[2], warn)
     elif len(argv) == 6 and argv[1] == "learn":
-        # A signal ends it through the finally clauses, which remove the temporary file: the
-        # library is then the old one or, once renamed, the new one.
-        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(s, lambda n, _: sys.exit(128 + n))
-        lines, reason = learn_files(argv[2], argv[3], argv[4], argv[5], lambda msg: print(msg, file=sys.stderr))
+        lines, reason = learn_files(argv[2], argv[3], argv[4], argv[5], warn)
         if reason:
             reason = "nothing learned: " + reason
-        elif lines:
-            print("\n".join(lines))
+    elif len(argv) == 3 and argv[1] == "list":
+        lines, reason = list_library(argv[2], warn)
+    elif len(argv) == 5 and argv[1] == "rename":
+        lines, reason = update_library(argv[4], lambda data: rename(data, argv[2], argv[3]))
+    elif len(argv) == 4 and argv[1] == "forget":
+        lines, reason = update_library(argv[3], lambda data: forget(data, argv[2]))
+    elif len(argv) == 3 and argv[1] == "trim":
+        lines, reason = update_library(argv[2], trim)
     else:
         print("usage: voices.py voiceprints WHISPERX.json AUDIO OUT.json\n"
               "       voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json\n"
               "       voices.py guess-lines GUESSES.json\n"
-              "       voices.py learn VOICEPRINTS.json GUESSES.json STATES.tsv LIBRARY.json", file=sys.stderr)
+              "       voices.py learn VOICEPRINTS.json GUESSES.json STATES.tsv LIBRARY.json\n"
+              "       voices.py list LIBRARY\n"
+              "       voices.py rename OLD NEW LIBRARY\n"
+              "       voices.py forget REGEX LIBRARY\n"
+              "       voices.py trim LIBRARY", file=sys.stderr)
         return 2
+    if lines:
+        print("\n".join(lines))
     if reason:
         print(reason, file=sys.stderr)
         return 1
