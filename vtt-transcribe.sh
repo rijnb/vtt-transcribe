@@ -52,10 +52,11 @@
 #                  put names on the speakers, in 2 steps:
 #                  extract   also write ./<FILE name>.vtt.speakers/ with up to 2 clips of
 #                            each speaker ("speaker 1, clip 1.mp3", ...), speakers.txt,
-#                            original.vtt, a copy of the VTT, and voiceprints.json, each
-#                            speaker's voiceprint and seconds of speech (biometric data: it
-#                            stays on your machine); type each name after its colon in
-#                            speakers.txt. Speaker N is the label SPEAKER_(N-1).
+#                            original.vtt, a copy of the VTT, and, unless --voices off,
+#                            voiceprints.json, each speaker's voiceprint and seconds of speech
+#                            (biometric data: it stays on your machine); type each name
+#                            after its colon in speakers.txt. Speaker N is the label
+#                            SPEAKER_(N-1).
 #                            speakers.txt starts with comment lines that say how to use
 #                            it. A comment is a line whose first character, after any
 #                            spaces, is #; merge ignores it, and you can add your own
@@ -148,8 +149,9 @@
 #                  learn     the default: -s extract fills in the names it recognizes, and
 #                            -s merge learns the names you typed
 #                  off       neither: extract leaves every name blank and writes no
-#                            guesses.json, though still voiceprints.json, and merge leaves the
-#                            library alone, so it needs no WhisperX
+#                            voiceprints.json and no guesses.json, so no later merge can learn
+#                            the recording, and merge leaves the library alone, so it needs no
+#                            WhisperX
 #                  Without -s, learn and off change nothing. The other modes are commands of
 #                  their own, which take no -i, -s, --set-date or transcription options and
 #                  need WhisperX's Python, as learning does:
@@ -174,8 +176,8 @@
 #                  on your machine: in voices.json (mode 600, in a directory of mode 700) and
 #                  in the voiceprints.json of each .speakers directory (mode 600). A merge
 #                  deletes that directory, but -s merge-keep-files, and a merge that exits 1,
-#                  keep it. --voices off keeps a recording out of the library, and extract still
-#                  writes voiceprints.json. A run that fails after WhisperX wrote the
+#                  keep it. An extract with --voices off writes no voiceprints.json, so that
+#                  recording stays out of the library, also on a later merge. A run that fails after WhisperX wrote the
 #                  transcript keeps its vtt-transcribe.XXXXXX directory in $TMPDIR, and
 #                  WhisperX's JSON in it holds the voiceprints too.
 #                  --voices forget removes a person from the library and nowhere else. To remove
@@ -805,7 +807,6 @@ typeset -A GUESSED
 match_voices() {
   setopt local_options extended_glob
   local stage="$WORK/speakers" msgs line
-  [[ $VOICES != off ]] || return 0
   # -L too: a broken symlink is not a missing library but one that cannot be used, a warning.
   [[ -f $stage/voiceprints.json ]] && [[ -e $LIBRARY || -L $LIBRARY ]] || return 0
   # voices.py says 1 problem per line, which become warnings.
@@ -1137,9 +1138,10 @@ fi
 DIARIZE_ARGS=()
 if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 # An extract also wants the speakers' voiceprints, which WhisperX writes into its JSON; "all" is
-# the only way to get that and the VTT from 1 run.
+# the only way to get that and the VTT from 1 run. With --voices off it wants none, so that no
+# voiceprint of the recording is written and a later merge cannot learn it.
 FORMAT_ARGS=(--output_format vtt)
-if [[ $MODE == extract ]]; then FORMAT_ARGS=(--output_format all --speaker_embeddings); fi
+if [[ $MODE == extract && $VOICES != off ]]; then FORMAT_ARGS=(--output_format all --speaker_embeddings); fi
 
 # lib/whisperx_run.py runs WhisperX's command line (see its header). Defaults come first: with
 # repeated options argparse keeps the last one, so EXTRA wins. -P keeps the current directory off
@@ -1310,8 +1312,10 @@ print -r -- "Wrote: ./$RESULT"
 if [[ $MODE == extract ]]; then
   cut_clips "$VTT"
   if (( NSPEAKERS )); then
-    write_voiceprints
-    match_voices
+    if [[ $VOICES != off ]]; then
+      write_voiceprints
+      match_voices
+    fi
     write_speakers_txt
     # The VTT before any names, which --speakers merge starts from every time.
     cp "./$RESULT" "$WORK/speakers/original.vtt" && mv "$WORK/speakers/"* "$DIR/" ||

@@ -232,19 +232,28 @@ check "2 commands at once: both succeed, and the library has both changes" \
   '(( ra == 0 && rb == 0 )) && [[ $(who) == "Bert:Bob1 Cy:Cy1" ]]'
 check "2 commands at once: the 2nd waited for the 1st (took at least 2 s)" '(( took >= 2 ))'
 
-# --voices off: extract writes the voiceprints but fills in no name, merge leaves the library alone.
+# --voices off: extract writes no voiceprints and fills in no name, merge leaves the library alone,
+# and a later merge with learning on has nothing of that recording to learn.
 fresh o1; print -r -- x > a.mp3; rm -rf $XDG_CONFIG_HOME; mklib - Ann=2026-12-01
 go -s extract -i a.mp3 -d relative
 check "setup: with the default, learn, extract guesses Ann for speaker 1" '(( rc == 0 )) && grep -qxF "speaker 1: Ann (guess 1.00)" $S'
 rm -rf $D a.mp3.vtt
-go -s extract -i a.mp3 -d relative --voices off
-check "extract --voices off: blank names, no guesses.json, still voiceprints.json, no warning" \
-  '(( rc == 0 )) && grep -qx "speaker 1: " $S && grep -qx "speaker 2: " $S && ! grep -q "(guess" $S && [[ ! -e $D/guesses.json && -f $D/voiceprints.json ]] && ! grep -qE "voices:|voiceprints:" err'
+FAKE_ARGV=$PWD/argv go -s extract -i a.mp3 -d relative --voices off
+check "extract --voices off: blank names, no voiceprints.json and no guesses.json, no warning" \
+  '(( rc == 0 )) && grep -qx "speaker 1: " $S && grep -qx "speaker 2: " $S && ! grep -q "(guess" $S && [[ ! -e $D/guesses.json && ! -e $D/voiceprints.json ]] && ! grep -qE "voices:|voiceprints:" err'
+check "extract --voices off: WhisperX is asked for the VTT alone, without --speaker_embeddings" \
+  '! grep -qx -- --speaker_embeddings argv && grep -A1 -x -- --output_format argv | grep -qx vtt'
 before=$(sum); ino=$(inode)
 print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
 PATH=/usr/bin:/bin $T -s merge-keep-files -i a.mp3 -v off </dev/null >out 2>err; rc=$?
 check "merge -v off, without whisperx: the VTT is merged, nothing learned, no warning, the library byte-identical" \
   '(( rc == 0 )) && grep -q "^\[Ann\]: " a.mp3.vtt && [[ ! -s err && $(sum) == $before && $(inode) == $ino ]] && ! grep -q Learned out'
+go -s merge -i a.mp3 --voices learn
+check "a later merge with learning on learns nothing of a recording extracted with --voices off" \
+  '(( rc == 0 )) && grep -q "^\[Ann\]: " a.mp3.vtt && ! grep -qE "Learned|Corrected|Removed from" out && [[ ! -s err && $(sum) == $before ]]'
+rm -rf $D a.mp3.vtt
+go -s extract -i a.mp3 -d relative
+print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
 go -s merge -i a.mp3 --voices learn
 check "merge --voices learn, the default, learns" '(( rc == 0 )) && grep -qx "Learned: 2 voices (Ann, Bob)" out'
 fresh o2; print -r -- x > a.mp3

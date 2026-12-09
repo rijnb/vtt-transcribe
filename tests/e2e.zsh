@@ -17,7 +17,8 @@
 # its directory did not change. Recording 1 is extracted, named and merged (the library learns
 # 2 people); recording 2 is extracted, and both names must be pre-filled on the right voices, with
 # a guess score; merges of it as it is give each person 2 voiceprints, and merging again changes
-# nothing; and --voices off gives blank names. It prints the guess scores and the time of each run.
+# nothing; and --voices off gives blank names and no voiceprints. It prints the guess scores and
+# the time of each run.
 zmodload zsh/datetime
 VTT_TEST_REAL=1   # keep the real PATH and HF_TOKEN
 source ${0:A:h}/lib.zsh
@@ -235,8 +236,8 @@ check "the last merge deletes the .speakers directory and leaves the library as 
 
 # --voices off: the same recording again, no pre-filled names.
 vrun "rec2 extract, --voices off" rec2 -s extract --model tiny -d relative --voices off --force
-check "--voices off: blank names, no guesses.json, still voiceprints.json, and the library as it was" \
-  '(( rc == 0 )) && [[ $(grep -c "^speaker [0-9]*: *$" $D/speakers.txt) == 2 ]] && ! grep -q "(guess" $D/speakers.txt && [[ ! -e $D/guesses.json && -s $D/voiceprints.json && $(sha) == $H1 ]]'
+check "--voices off: blank names, no guesses.json, no voiceprints.json, and the library as it was" \
+  '(( rc == 0 )) && [[ $(grep -c "^speaker [0-9]*: *$" $D/speakers.txt) == 2 ]] && ! grep -q "(guess" $D/speakers.txt && [[ ! -e $D/guesses.json && ! -e $D/voiceprints.json && $(sha) == $H1 ]]'
 
 check "the real voice library did not change" '[[ $(real_lib_state) == $REAL_LIB_BEFORE ]]'
 
