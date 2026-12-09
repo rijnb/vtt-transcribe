@@ -218,6 +218,24 @@ check "entries the script cannot read are kept as they are, and the rest is lear
   '(( rc == 0 )) && [[ $(q "d[\"people\"][0]") == "{'"'"'name'"'"': 5}" && $(q "d[\"people\"][2]") == "{'"'"'name'"'"': '"'"'Zed'"'"', '"'"'voiceprints'"'"': {}}" ]] &&
    [[ $(q "[vp if isinstance(vp, str) else vp[\"source\"].get(\"label\") for vp in d[\"people\"][1][\"voiceprints\"]]") == "[None, '"'"'SPEAKER_01'"'"', '"'"'junk'"'"', '"'"'SPEAKER_00'"'"']" ]] &&
    [[ $(q "[p[\"name\"] for p in d[\"people\"]]") == "[5, '"'"'Ann'"'"', '"'"'Zed'"'"', '"'"'Bob'"'"']" ]]'
+fresh b4; start; mkdir -p ${LIBF:h}
+print -r -- '{"version": 1, "people": [{"name": 5, "x": NaN}]}' > $LIBF
+merge Ann Bob
+check "a NaN in an entry that is kept as it is: JSON cannot hold it, so 1 warning, the library byte-identical, no temporary file" \
+  '(( rc == 0 )) && [[ $(<$LIBF) == "{\"version\": 1, \"people\": [{\"name\": 5, \"x\": NaN}]}" ]] && [[ $(grep -c . err) == 1 ]] &&
+   grep -q "^vtt-transcribe.sh: voices: nothing learned: cannot write $LIBF: " err && [[ $(ls -A ${LIBF:h}) == $(print -l voices.json voices.json.lock) ]]'
+fresh b5; start 0.84; before=$(sum)
+rm -rf fakeroot; mkdir -p fakeroot/lib; cp $ROOT/vtt-transcribe.sh fakeroot/; cp $ROOT/lib/whisperx_run.py fakeroot/lib/
+cat > fakeroot/lib/voices.py <<PY
+import errno, fcntl, os, runpy
+def nolock(fd, op): raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+fcntl.flock = nolock
+runpy.run_path("$ROOT/lib/voices.py", run_name="__main__")
+PY
+print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
+fakeroot/vtt-transcribe.sh -s merge-keep-files -i a.mp3 </dev/null >out 2>err; rc=$?
+check "a file system without locks: 1 warning that nothing was learned, the library unchanged" \
+  '(( rc == 0 )) && [[ $(grep -c . err) == 1 && $(sum) == $before ]] && grep -q "^vtt-transcribe.sh: voices: nothing learned: cannot lock $LIBF.lock: " err'
 
 # Learning needs WhisperX's Python; a merge does not.
 fresh p1; start 0.84

@@ -137,7 +137,7 @@ def write_json(path, obj):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
-    except OSError as e:
+    except (OSError, ValueError) as e:   # ValueError: a NaN or Infinity, which JSON cannot hold
         return f"cannot write {path}: {e}"
     finally:
         try:
@@ -477,7 +477,10 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
         return None, f"cannot use the directory of the voice library, {directory}: {e}"
     try:
         # Held from the read to the rename, so 2 merges at once cannot lose each other's voices.
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as e:   # a file system without locks
+            return None, f"cannot lock {library_path}.lock: {e}"
         data, reason = load_library(library_path)
         if reason:
             return None, f"cannot use the voice library {library_path}: {reason}"
