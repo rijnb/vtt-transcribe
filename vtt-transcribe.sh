@@ -122,7 +122,9 @@
 # Speaker separation needs $HF_TOKEN (read token of an account that accepted the
 # conditions of pyannote/speaker-diarization-community-1, or of the --diarize_model
 # given, on huggingface.co). The script checks that access first; offline it warns and
-# goes on with the models in the cache.
+# goes on with the models in the cache. A local path needs no access check. The script
+# refuses a model that runs on pyannoteAI's servers, since that uploads the audio, and
+# turns off pyannote's usage reports.
 #
 # If WhisperX fails, its full log is kept in a temporary directory (vtt-transcribe.XXXXXX in
 # $TMPDIR, or /tmp) whose path is printed
@@ -396,21 +398,40 @@ then run: export HF_TOKEN=<the token>${alt:+${nl}Or use $alt.}")
     (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) ||
       die "WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with:" \
         "uv tool install --python 3.12 whisperx"
-    # A local copy of the model needs no access; a name goes into a Python string.
-    if (( DIARIZE )) && [[ ! -e $MODEL ]]; then
+    # One Python check of the diarization model: the hub's access, for a name, and where the
+    # pipeline runs. A pipeline class in a pyannoteai module uploads the audio to pyannoteAI's
+    # servers. The name goes into a Python string.
+    if (( DIARIZE )); then
       lit=${${MODEL//\\/\\\\}//\'/\\\'}
-      # Exit 42: the hub says no (a gated model is a RepositoryNotFoundError too). Python
-      # itself never exits 42; it does exit 2, on a bad option. Any other failure, such as
-      # no network or HF_HUB_OFFLINE, leaves it to WhisperX and its cache.
+      # Exit 42: the hub says no (a gated model is a RepositoryNotFoundError too). 44: the
+      # config names a pyannoteai pipeline. Python itself never exits 42 or 44; it does exit
+      # 2, on a bad option. Any other failure, such as no network or HF_HUB_OFFLINE, leaves
+      # it to WhisperX and its cache. A config that is missing or unreadable is WhisperX's to
+      # report, too.
       integer hf=0
       "$PY" -P -c "
-import sys
-from huggingface_hub import auth_check
+import os, sys
+import yaml
+from huggingface_hub import auth_check, hf_hub_download
 from huggingface_hub.errors import RepositoryNotFoundError
-try: auth_check('$lit')
-except RepositoryNotFoundError: sys.exit(42)" >/dev/null 2>&1 || hf=$?
+m = '$lit'
+local = os.path.exists(m)
+down = 0
+if not local:
+    try: auth_check(m)
+    except RepositoryNotFoundError: sys.exit(42)
+    except Exception: down = 1
+try:
+    p = (os.path.join(m, 'config.yaml') if os.path.isdir(m) else m) if local else hf_hub_download(m, 'config.yaml')
+    with open(p) as f: name = yaml.safe_load(f)['pipeline']['name']
+    hosted = 'pyannoteai' in str(name).split('.')
+except Exception: sys.exit(down)
+if hosted: sys.exit(44)
+sys.exit(down)" >/dev/null 2>&1 || hf=$?
       (( hf != 42 )) || die "HF_TOKEN has no access to $MODEL;" \
         "accept the model's conditions on huggingface.co with the token's account${alt:+, or use $alt}"
+      (( hf != 44 )) || die "$MODEL runs on pyannoteAI's servers, which would upload the audio;" \
+        "use a model that runs locally, such as pyannote/speaker-diarization-community-1"
       (( hf == 0 )) || warn "could not reach huggingface.co to check HF_TOKEN's access to $MODEL;" \
         "going on with the models in the cache"
     fi
