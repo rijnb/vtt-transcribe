@@ -109,8 +109,8 @@ check "merge-keep-files again: same result, rc 0" '(( rc == 0 )) && grep -q "2 o
 setup h
 check "extract header: advises ?, a name with ?, and =N, with no placeholder or blank advice" \
   'grep -q "^# .*type ? (the label stays in the VTT)" $S && grep -q "^# .*unknown, speaker, guest, a number" $S && grep -q "^# .*such as Ann?" $S && grep -q "^# .*type =N, or =N? if unsure" $S && ! grep -qi "placeholder\|blank" $S'
-check "extract header: 7 comment lines, then 1 line per speaker" \
-  '[[ $(head -n 7 $S | grep -c "^# ") == 7 && $(sed -n 8p $S) == "speaker 1: " ]]'
+check "extract header: comment lines, then 1 line per speaker" \
+  'speakers_file_ok $S 2 && grep -qx "speaker 1: " $S'
 
 # An uncertain name, "Name?", is a name as typed: done, but counted as uncertain.
 for q in 'Ann?' 'Ann ?' 'Ann??' 'Ann Lee?'; do

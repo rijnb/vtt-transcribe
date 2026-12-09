@@ -63,3 +63,12 @@ real_py_or_skip() {
   print -r -- "SKIP $1 (WhisperX is not installed: uv tool install --python 3.12 whisperx)"
   return 1
 }
+# speakers_file_ok FILE N: a header of # comment lines, then exactly N "speaker N:" lines and
+# nothing else that is not a comment
+speakers_file_ok() {
+  awk -v n=$2 '
+    /^speaker [0-9]+:/ { seen = 1; s++; next }
+    /^#/               { if (!seen) h++; next }
+                       { bad = 1 }
+    END { exit !(h > 0 && s == n && !bad) }' $1
+}

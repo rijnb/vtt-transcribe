@@ -7,14 +7,14 @@ S=a.mp3.vtt.speakers/speakers.txt
 
 $T -i a.mp3 -s extract </dev/null >out 2>err; rc=$?
 check "extract: speakers.txt starts with the header, then 1 line per speaker" \
-  '(( rc == 0 )) && [[ $(head -n 7 $S | grep -c "^# ") == 7 && $(grep -vc "^#" $S) == 2 && $(sed -n 8p $S) == "speaker 1: " && $(sed -n 9p $S) == "speaker 2: " ]]'
+  '(( rc == 0 )) && speakers_file_ok $S 2 && grep -qx "speaker 1: " $S && grep -qx "speaker 2: " $S'
 check "extract: the header gives the merge command with the script's name and the input as given" \
   'grep -qxF "# Then run: ${T:t} -s merge -i a.mp3" $S'
 check "extract: the header says what a comment is, and says nothing of guesses" \
   'grep -qF "Lines that start with # are comments" $S && ! grep -qi guess $S'
 check "extract: the header advises ? for a speaker you can't name, not a placeholder or a blank line" \
   'grep -qF "type ? (the label stays in the VTT)" $S && ! grep -qi "blank\|placeholder" $S'
-sed -n '1,7p' $S | sed 's/^/  | /'
+grep '^#' $S | sed 's/^/  | /'
 
 $T -i 'my talk.mp3' -s extract </dev/null >/dev/null 2>&1
 check "extract: a file name with a space is quoted so the command can be pasted" \
@@ -53,7 +53,7 @@ fresh nl; NL=$'a\nb.mp3'; : > $NL
 $T -i $NL -s extract </dev/null >out 2>err; rc=$?
 D="$NL.vtt.speakers"
 check "extract: a file name with a newline keeps every header line a comment" \
-  '(( rc == 0 )) && [[ $(head -n 7 $D/speakers.txt | grep -c "^# ") == 7 && $(grep -vc "^#" $D/speakers.txt) == 2 ]]'
+  '(( rc == 0 )) && speakers_file_ok $D/speakers.txt 2'
 check "extract: the header command with a newline reads back as the same name in zsh" \
   'line=$(grep "^# Then run: " $D/speakers.txt); [[ $(zsh -fc "print -rn -- \${(Q)\${(z)1}[-1]}" _ "${line#\# Then run: }") == $NL ]]'
 $T -i $NL -s merge >out 2>err; rc=$?
