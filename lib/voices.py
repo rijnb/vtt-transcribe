@@ -50,10 +50,12 @@
 # choice), a tab and the name as merge resolved it, so =N already has its target's name. GUESSES
 # may be missing. The rules are in docs/voice-library-plan.md, "Merge, and noticing edits";
 # learn() below holds them: every voiceprint of this recording leaves the library, then each
-# named speaker with at least S seconds gets 1 under its name, at most CAP per person. It prints
-# what it learned on stdout, "Learned: 2 voices (Ann, Bob)" and, for a guess the user replaced,
-# "Corrected: speaker 3 was guessed Ann, named Bob". The library is written atomically, mode 600
-# in a directory of mode 700, under an exclusive lock on LIBRARY.lock, and only when it changes.
+# named speaker with at least S seconds gets 1 under its name, at most CAP per person. When that
+# changes the library, it prints on stdout what it learned, "Learned: 2 voices (Ann, Bob)", for a
+# guess the user replaced "Corrected: speaker 3 was guessed Ann, named Bob", and for a
+# voiceprint that no name keeps "Removed from the library: speaker 2 (Bob)". The library is
+# written atomically, mode 600 in a directory of mode 700, under an exclusive lock on
+# LIBRARY.lock, and only when it changes.
 # A LIBRARY that is a symlink is written where it points, with the lock next to that file.
 # It exits 1, prints "nothing learned: <why>" on stderr and leaves the library as it was when
 # VOICEPRINTS or the library cannot be used. A person or voiceprint in the library that it
@@ -462,6 +464,48 @@ def speaker_of(label):
     return f"speaker {int(m.group(1)) + 1}" if m else label
 
 
+def label_order(label):
+    """Sorts labels by speaker number, so SPEAKER_100 comes after SPEAKER_99."""
+    m = re.fullmatch(r"SPEAKER_([0-9]{1,9})", label)
+    return (int(m.group(1)) if m else math.inf, label)
+
+
+def labels_in(data, recording):
+    """{label: name} of the voiceprints of recording in a library."""
+    found = {}
+    for person in data["people"]:
+        name = person_name(person)
+        for vp in person["voiceprints"] if name is not None else []:
+            source = source_of(vp)
+            if source is not None and source[0] == recording and isinstance(source[1], str):
+                found[source[1]] = name
+    return found
+
+
+def report(old, new, recording, learned, corrections):
+    """The lines that say how a merge changed the library from old to new.
+
+    "Learned:" has the learned speakers, "Corrected:" the corrections, and "Removed from the
+    library:" each voiceprint of this recording that was in old and that no name keeps now.
+    """
+    def voices(pairs):
+        names = ", ".join(dict.fromkeys(name for _, name in pairs))
+        return f"{len(pairs)} voice{'s' if len(pairs) > 1 else ''} ({names})"
+
+    named = dict(learned)
+    removed = sorted(((label, name) for label, name in labels_in(old, recording).items() if label not in named),
+                     key=lambda pair: label_order(pair[0]))
+    lines = []
+    if learned:
+        lines.append("Learned: " + voices(learned))
+    if corrections:
+        lines.append("Corrected: " + "; ".join(f"{speaker_of(label)} was guessed {guessed}, named {name}"
+                                               for label, guessed, name in corrections))
+    if removed:
+        lines.append("Removed from the library: " + "; ".join(f"{speaker_of(label)} ({name})" for label, name in removed))
+    return lines
+
+
 def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn):
     """Learn into the library. Returns (the report lines, None), or (None, why nothing was learned)."""
     recording, speakers, reason = read_speakers(voiceprints_path, "learned")
@@ -498,20 +542,14 @@ def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn)
         if reason:
             return None, f"cannot use the voice library {library_path}: {reason}"
         new, learned, corrections = learn(data, recording, speakers, states, guesses, today)
-        if new != data:
-            reason = write_json(real, new)
-            if reason:
-                return None, reason
+        if new == data:
+            return [], None   # as the same merge again: nothing to write, and nothing to report
+        reason = write_json(real, new)
+        if reason:
+            return None, reason
     finally:
         os.close(lock)
-    lines = []
-    if learned:
-        names = ", ".join(dict.fromkeys(name for _, name in learned))
-        lines.append(f"Learned: {len(learned)} voice{'s' if len(learned) > 1 else ''} ({names})")
-    if corrections:
-        lines.append("Corrected: " + "; ".join(f"{speaker_of(label)} was guessed {guessed}, named {name}"
-                                               for label, guessed, name in corrections))
-    return lines, None
+    return report(data, new, recording, learned, corrections), None
 
 
 def main(argv):

@@ -113,8 +113,11 @@
 #                            least 10 s of speech puts its voiceprint, from voiceprints.json,
 #                            under that name in the voice library, ${XDG_CONFIG_HOME:-~/.config}/
 #                            vtt-transcribe/voices.json, so a later extract can fill the name
-#                            in. It prints "Learned: 2 voices (Ann, Bob)", and for a guess
-#                            you replaced "Corrected: speaker 3 was guessed Ann, named Bob".
+#                            in. It prints "Learned: 2 voices (Ann, Bob)", for a guess you
+#                            replaced "Corrected: speaker 3 was guessed Ann, named Bob", and
+#                            for a voiceprint it took out again "Removed from the library:
+#                            speaker 2 (Bob)". A merge that changes nothing in the library
+#                            prints none of these.
 #                            A name matches a person in the library exactly, case included;
 #                            =N joins speaker N's person. Unknown, uncertain (also =N?),
 #                            blank and Ann|Bob names teach nothing. A merge first removes

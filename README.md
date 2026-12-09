@@ -170,9 +170,10 @@ Each merge learns the voices it names, so that a later extract can fill in the n
 ```
 Learned: 2 voices (Anna, Pieter)
 Corrected: speaker 1 was guessed Pieter, named Anna
+Removed from the library: speaker 3 (Kees)
 ```
 
-A speaker is learned when its name is a real name and it has at least 10 seconds of speech. Its voiceprint from `voiceprints.json` goes to the person of that name in the library, or to a new person if the library has no one of that name. Names match exactly, so `anna` is not `Anna`. A speaker with `=3` goes to speaker 3's person, which is how 2 labels of 1 person end up together. Unknown and uncertain names, `=3?`, empty names and choices such as `Anna|Pieter` teach nothing. The `Corrected` line lists each guess you typed another name over. A guess you kept, or a near tie you resolved, is not a correction.
+A speaker is learned when its name is a real name and it has at least 10 seconds of speech. Its voiceprint from `voiceprints.json` goes to the person of that name in the library, or to a new person if the library has no one of that name. Names match exactly, so `anna` is not `Anna`. A speaker with `=3` goes to speaker 3's person, which is how 2 labels of 1 person end up together. Unknown and uncertain names, `=3?`, empty names and choices such as `Anna|Pieter` teach nothing. The `Corrected` line lists each guess you typed another name over. A guess you kept, or a near tie you resolved, is not a correction. The `Removed from the library` line lists each speaker of this recording whose voiceprint the library had and lost, because you changed its name to one that teaches nothing, such as `?`. A merge that changes nothing in the library, such as the same merge twice, prints none of these lines.
 
 The library knows each voiceprint by its recording and label. So every merge first removes the voiceprints of this recording, then adds the ones it learns. Merging again after you correct a name moves the voiceprint to the right person, a name you change to `?`, `Anna?` or empty loses its voiceprint again, and the same merge twice leaves the same library. A merge that exits 1 because some speaker has no name yet still learns from the others. A person keeps at most 10 voiceprints. When a merge adds an 11th, the oldest goes.
 

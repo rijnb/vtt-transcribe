@@ -78,8 +78,11 @@ check "the library is mode 600 in a directory of mode 700, its lock file mode 60
 check "no temporary file is left next to the library" '[[ $(ls -A ${LIBF:h}) == $(print -l voices.json voices.json.lock) ]]'
 first=$(sum)
 merge Ann Bob
-check "the same merge twice: a byte-identical library, and the same report" \
-  '(( rc == 0 )) && [[ $(sum) == $first ]] && grep -qx "Learned: 2 voices (Ann, Bob)" out'
+check "the same merge twice: a byte-identical library, and no report, as nothing changed" \
+  '(( rc == 0 )) && [[ $(sum) == $first ]] && ! grep -qE "^(Learned|Corrected|Removed from)" out'
+merge '?' '?'
+check "both changed to ?: the report is only the removals, joined with ; and the library has nobody left" \
+  '(( rc == 0 )) && [[ $(who) == "" ]] && ! grep -qE "^(Learned|Corrected)" out && grep -qx "Removed from the library: speaker 1 (Ann); speaker 2 (Bob)" out'
 
 # The rows of the merge table, with a library that knows Ann (guessed for speaker 1) and Bob.
 fresh t1; start 0.84
@@ -105,8 +108,9 @@ check "names match exactly: bob is a new person, not Bob" '[[ $(who) == "Ann:*,S
 for typed in '?' unknown 'Bob?' 'guest 2'; do
   merge 'Ann (guess 0.84)' Bob
   merge 'Ann (guess 0.84)' "$typed"
-  check "speaker 2 changed to \"$typed\" after a merge: nothing learned for it, its voiceprint leaves Bob" \
-    '(( rc == 0 )) && [[ $(who) == "Ann:*,SPEAKER_00 Bob:*" ]] && grep -qx "Learned: 1 voice (Ann)" out'
+  check "speaker 2 changed to \"$typed\" after a merge: nothing learned for it, its voiceprint leaves Bob, and the report says so" \
+    '(( rc == 0 )) && [[ $(who) == "Ann:*,SPEAKER_00 Bob:*" ]] && grep -qx "Learned: 1 voice (Ann)" out &&
+     grep -qx "Removed from the library: speaker 2 (Bob)" out'
 done
 merge 'Ann (guess 0.84)' Bob
 merge 'Ann (guess 0.84)' ''
@@ -121,22 +125,24 @@ merge 'Ann (guess 0.84)' '=1?'
 check "=1?: probably the same person, so nothing is learned for speaker 2" \
   '(( rc == 0 )) && [[ $(who) == "Ann:*,SPEAKER_00 Bob:*" ]] && grep -qx "Learned: 1 voice (Ann)" out'
 merge '?' '=1'
-check "? and =1 to it: nothing learned, no report, this recording's voiceprints are gone" \
-  '(( rc == 0 )) && [[ $(who) == "Ann:* Bob:*" ]] && ! grep -q "Learned" out'
+check "? and =1 to it: nothing learned, this recording's voiceprints are gone, which is the only line of the report" \
+  '(( rc == 0 )) && [[ $(who) == "Ann:* Bob:*" ]] && ! grep -q "Learned" out && grep -qx "Removed from the library: speaker 1 (Ann)" out'
 merge 'Ann?' '=1'
-check "Ann? and =1 to it: uncertain, nothing learned" '(( rc == 0 )) && [[ $(who) == "Ann:* Bob:*" ]] && ! grep -q "Learned" out'
+check "Ann? and =1 to it: uncertain, nothing learned, and as nothing changed no report" \
+  '(( rc == 0 )) && [[ $(who) == "Ann:* Bob:*" ]] && ! grep -qE "^(Learned|Removed from)" out'
 merge 'Ann (guess 0.84)' Bob
 before=$(sum)
 merge 'Ann (guess 0.84)' '=Ann'
 check "=Ann is an error before anything is written: the library is unchanged" '(( rc == 1 )) && [[ $(sum) == $before ]] && ! grep -q Learned out'
 merge 'Ann (guess 0.84)' Bob
-check "an unchanged merge leaves the file alone" '[[ $(sum) == $before ]]'
+check "an unchanged merge leaves the file alone and prints no learning line" '[[ $(sum) == $before ]] && ! grep -qE "^(Learned|Corrected|Removed from)" out'
 rm $D/guesses.json
 merge Cy Bob
 check "no guesses.json, as from an extract without a library: learned, no correction reported" \
   '(( rc == 0 )) && [[ $(who) == "Ann:* Bob:*,SPEAKER_01 Cy:SPEAKER_00" ]] && ! grep -q Corrected out && ! grep -q voices: err'
+print -rl -- 'speaker 1: Ann' 'speaker 2: Bob' > $S
 go -s merge -i a.mp3
-check "a full merge learns too, then removes the directory" '(( rc == 0 )) && [[ ! -e $D ]] && grep -qx "Learned: 2 voices (Cy, Bob)" out'
+check "a full merge learns too, then removes the directory" '(( rc == 0 )) && [[ ! -e $D ]] && grep -qx "Learned: 2 voices (Ann, Bob)" out'
 
 # A near tie: the user's pick is a plain naming, not a correction.
 fresh tie; start 0.62 0.58
@@ -148,7 +154,8 @@ merge Di Bob
 check "a tie replaced with a 3rd name: a naming, no correction" '[[ $(who) == "Ann:* Cy:* Bob:*,SPEAKER_01 Di:SPEAKER_00" ]] && ! grep -q Corrected out'
 merge 'Ann|Cy (guess 0.62|0.58)' Bob
 check "a tie left untouched: nothing learned for it, exit 1, the other speaker still learned" \
-  '(( rc == 1 )) && [[ $(who) == "Ann:* Cy:* Bob:*,SPEAKER_01" ]] && grep -qx "Learned: 1 voice (Bob)" out'
+  '(( rc == 1 )) && [[ $(who) == "Ann:* Cy:* Bob:*,SPEAKER_01" ]] && grep -qx "Learned: 1 voice (Bob)" out &&
+   grep -qx "Removed from the library: speaker 1 (Di)" out'
 
 # S: speakers with less than 10 s of speech teach nothing, and no library is made for them.
 fresh s1; FAKE_LONG=0 start
