@@ -728,7 +728,7 @@ if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 # (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first argument
 # is the choice, auto, cpu or gpu. WhisperX passes --device on to the transcription, the
 # alignment and the speaker separation. The defaults go in front of the user's own options,
-# which win.
+# which win. The wrapper exits 43 for --gpu without a GPU, and the script says so.
 WHISPERX_PY='
 import os, sys, threading, time, torch
 from whisperx.diarize import DiarizationPipeline
@@ -737,7 +737,7 @@ from whisperx.__main__ import cli
 choice = sys.argv.pop(1)
 gpu = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
 if choice == "gpu" and gpu is None:
-    sys.exit("--gpu: this Python has no CUDA or Apple GPU (MPS)")
+    sys.exit(43)   # the script says why
 device = gpu if choice != "cpu" and gpu else "cpu"
 label = "CPU" if device == "cpu" else f"GPU: {device}"
 print(f"Device: {label}", flush=True)
@@ -878,6 +878,8 @@ integer rc=0
 wait $JOB || rc=$?
 JOB=""
 if (( rc )); then
+  # Exit 43 of the wrapper: --gpu without a GPU. A usage error, so no log and no tail.
+  if (( rc == 43 )); then die "--gpu: no CUDA or Apple GPU (MPS) found"; fi
   (( ! VERBOSE )) || die "whisperx failed"
   kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""
   tail -n 30 "$LOG" >&2

@@ -24,7 +24,7 @@ dev=$1; shift   # the device mode: auto, cpu or gpu
 label="GPU: mps"   # what the real wrapper decides; FAKE_NOGPU=1: this machine has no GPU
 if [[ $dev == cpu ]]; then label=CPU
 elif [[ $FAKE_NOGPU == 1 ]]; then
-  [[ $dev == gpu ]] && { print -u2 -- "--gpu: this Python has no CUDA or Apple GPU (MPS)"; exit 1; }
+  [[ $dev == gpu ]] && exit 43   # the real wrapper does, too
   label=CPU
 fi
 in=$1; shift; out=.

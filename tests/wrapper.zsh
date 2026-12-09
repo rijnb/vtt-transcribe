@@ -30,7 +30,7 @@ check "gpu, Apple GPU: mps" '(( rc == 0 )) && want mps float16'
 run gpu 1 0
 check "gpu, CUDA: cuda" '(( rc == 0 )) && want cuda float16'
 run gpu 0 0
-check "gpu, no GPU: exit 1 with a message, cli never runs" '(( rc == 1 )) && grep -q "no CUDA or Apple GPU" err && ! grep -q ARGV out'
+check "gpu, no GPU: exit 43, cli never runs" '(( rc == 43 )) && ! grep -q ARGV out'
 run cpu 0 0
 check "cpu, no GPU: fine" '(( rc == 0 )) && want cpu int8'
 run auto 0 1 --model large-v3 --compute_type float32 --language nl
