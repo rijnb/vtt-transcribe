@@ -247,10 +247,12 @@ if [[ $MODE != merge* ]]; then
     [[ -f $f ]] || die "no such file: $f (try --help)"
     (( ! FORCE )) || continue
     # Here, before the tools and the token are checked, so this needs no network. The VTT may
-    # hold names, and a .speakers directory would put its names on the new labels.
-    [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
+    # hold names, and a .speakers directory may hold typed names that are not merged yet, so
+    # it comes first: --force would remove them.
     [[ ! -e ./${f:t}.vtt.speakers ]] ||
-      die "./${f:t}.vtt.speakers exists; run --speakers merge on it, or use --force to remove it"
+      die "./${f:t}.vtt.speakers exists and may hold names you typed; merge them first with:" \
+        "${SCRIPT:t} -s merge -i ${(q+)f}, or use --force to remove it and overwrite ./${f:t}.vtt"
+    [[ ! -e ./${f:t}.vtt ]] || die "./${f:t}.vtt exists; use --force to overwrite it"
   done
 fi
 
