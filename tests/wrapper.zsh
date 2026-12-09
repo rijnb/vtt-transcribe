@@ -4,7 +4,7 @@ source ${0:A:h}/lib.zsh
 real_py_or_skip "the device wrapper" || exit 0
 PY=$REAL_PY
 CODE=$(awk "/^WHISPERX_PY='/ { f = 1; next } f && /^'\$/ { exit } f" $T)
-check "the wrapper code was found in the script" '[[ $CODE == *"import sys, torch"* ]]'
+check "the wrapper code was found in the script" '[[ $CODE == *"whisperx.__main__ import cli"* ]]'
 fresh n4
 PYTHONPATH=$TESTS/fakes $PY -P -c 'import torch, whisperx.__main__' 2>/dev/null || print "FAIL setup: fakes do not import"
 export PYTHONPATH=$TESTS/fakes
@@ -41,3 +41,14 @@ FAKE_DIARIZE=default run auto 0 0
 check "speaker separation progress is reported as \"Diarize progress: N%\"" '(( rc == 0 )) && grep -qx "Diarize progress: 25%" out'
 FAKE_DIARIZE=user run auto 0 0
 check "a progress callback of WhisperX's own wins" '(( rc == 0 )) && grep -qx "USER callback 25.0" out && ! grep -q "Diarize progress" out'
+
+# kill -9 of the script runs no cleanup, so the wrapper must end by itself within a second or
+# so of its parent going. The "script" here is a zsh that starts the wrapper and waits.
+fresh n4k
+FAKE_WAIT=20 FAKE_CUDA=0 FAKE_MPS=0 PY=$PY CODE=$CODE zsh -fc '$PY -P -c "$CODE" auto a.mp3 >/dev/null 2>&1 & print $! > wx.pid; wait' &
+P=$!
+sleep 1.5; wx=$(<wx.pid)
+check "the wrapper runs on while its parent lives" 'kill -0 $wx 2>/dev/null'
+kill -KILL $P; wait $P 2>/dev/null; sleep 2.5
+check "kill -9 of the parent: the wrapper has ended by itself" '! kill -0 $wx 2>/dev/null'
+kill -KILL $wx 2>/dev/null

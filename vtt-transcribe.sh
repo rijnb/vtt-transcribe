@@ -713,14 +713,16 @@ fi
 DIARIZE_ARGS=()
 if (( DIARIZE )); then DIARIZE_ARGS=(--diarize); fi
 
-# WhisperX's command line, run by its own Python with 2 changes: it picks the device and
+# WhisperX's command line, run by its own Python with 3 changes: it picks the device and
 # says which (a GPU is about 3 times faster for the transcription and about 30 times for
-# speaker separation, with the same result), and it reports progress of the speaker
-# separation, which the command line does not ask for. The first argument is the choice,
-# auto, cpu or gpu. WhisperX passes --device on to the transcription, the alignment and the
-# speaker separation. The defaults go in front of the user's own options, which win.
+# speaker separation, with the same result), it reports progress of the speaker
+# separation, which the command line does not ask for, and it ends when the script is gone
+# (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first argument
+# is the choice, auto, cpu or gpu. WhisperX passes --device on to the transcription, the
+# alignment and the speaker separation. The defaults go in front of the user's own options,
+# which win.
 WHISPERX_PY='
-import sys, torch
+import os, sys, threading, time, torch
 from whisperx.diarize import DiarizationPipeline
 from whisperx.__main__ import cli
 
@@ -732,6 +734,16 @@ device = gpu if choice != "cpu" and gpu else "cpu"
 label = "CPU" if device == "cpu" else f"GPU: {device}"
 print(f"Device: {label}", flush=True)
 sys.argv[2:2] = ["--device", device, "--compute_type", "int8" if device == "cpu" else "float16"]
+
+# kill -9 of the script runs no cleanup: end when the script (our parent) is gone.
+parent = os.getppid()
+
+def exit_with_parent():
+    while os.getppid() == parent:
+        time.sleep(1)
+    os._exit(1)
+
+threading.Thread(target=exit_with_parent, daemon=True).start()
 
 call = DiarizationPipeline.__call__
 
