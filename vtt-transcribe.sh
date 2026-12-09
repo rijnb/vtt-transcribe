@@ -45,9 +45,9 @@
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
 #                                       whole name, any case: unknown, speaker, person,
-#                                       guest, n/a, na, none, nobody, anonymous, anon, unk,
-#                                       x, tbd, someone, onbekend, spreker, persoon, niemand
-#                                       and gast, each with or without a number after it
+#                                       guest, n/a, none, nobody, anonymous, anon, unk,
+#                                       tbd, someone, onbekend, spreker, persoon and
+#                                       niemand, each with or without a number after it
 #                                       ("guest 2"); a number alone; a run of only ?, . or -;
 #                                       and a label such as SPEAKER_01
 #                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
@@ -63,7 +63,8 @@
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
-#                            file, which may be gone by now, or the .vtt itself. Run it
+#                            file, which may be gone by now, or the .vtt itself. It first
+#                            prints the names it reads as unknown, if any. Run it
 #                            again after naming more speakers or correcting a name; exits
 #                            1 while a speaker has an empty name or has no line in
 #                            speakers.txt. A merge overwrites the VTT, so edit it by hand
@@ -507,8 +508,8 @@ cut_clips() {
 # Words that mean "unknown for good", alone or followed by a number ("guest 2"), matched in
 # lower case against the whole name. Add more here. Also unknown: a number, a run of only
 # ?, . or -, and a raw label such as SPEAKER_01.
-typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a na none nobody anonymous anon
-  unk x tbd someone onbekend spreker persoon niemand gast)
+typeset -a UNKNOWN_WORDS=(unknown speaker person guest n/a none nobody anonymous anon unk tbd someone
+  onbekend spreker persoon niemand)
 UNKNOWN_RE='^(('${(j:|:)UNKNOWN_WORDS}')([[:space:]]+[0-9]+)?|[0-9]+|\?+|\.+|-+|speaker_[0-9]+)$'
 
 # Sets REPLY to unknown, uncertain (a name that ends in ?, such as "Ann?") or named.
@@ -549,7 +550,7 @@ merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
   integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
-  local -a left chain counts
+  local -a left chain counts read_unknown
   local -A names unk
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
   dir="$vtt.speakers"
@@ -606,7 +607,7 @@ merge_speakers() {
     # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
     if (( unsure )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
     case $REPLY in
-      unknown) unknown+=1; unk[$n]=1; continue ;;
+      unknown) unknown+=1; unk[$n]=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
       uncertain) uncertain+=1 ;;
     esac
     named+=1
@@ -614,6 +615,8 @@ merge_speakers() {
     print -r -- "$n"$'\t'"$name" >> "$WORK/names"
   done
 
+  # Before the VTT is written: a real name read as unknown shows here.
+  (( ${#read_unknown} )) && print -r -- "read as unknown: ${(j:, :)read_unknown}"
   # Same directory as the VTT, so the final mv is a rename.
   TMPVTT=$(mktemp "${vtt:h}/.${vtt:t}.XXXXXX") || die "cannot write next to $vtt"
   chmod $(/usr/bin/stat -f %Lp "$vtt") "$TMPVTT"
