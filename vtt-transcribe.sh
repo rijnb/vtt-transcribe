@@ -106,7 +106,8 @@
 # and so are --device (use --cpu or --gpu), --hf_token (use $HF_TOKEN) and --diarize (on by
 # default), also abbreviated, and so are --version and --python-version (-V, -P), which would
 # print WhisperX's version and no transcript: run whisperx --version for that. The options of
-# this script take their value as the next argument, so --date=WHEN is an error, as is a bare --.
+# this script take their value as the next argument, so --date=WHEN, -d=WHEN and -dWHEN are
+# errors, as is a bare --, and they are not abbreviated: --verb is an error, too.
 # Transcribing needs whisperx on Python 3.11 or later (uv tool install --python 3.12
 # whisperx), ffmpeg (brew install ffmpeg) and, with speaker separation, $HF_TOKEN. If any
 # is missing, the script lists all that are, with how to install each, and exits 1 before
@@ -164,6 +165,7 @@ check_reserved() {
     --) die "--: put input files after -i; a name that starts with - is given as ./-name" ;;
     -v) die "-v is short for --voices, which is not available yet; use --verbose for WhisperX's output" ;;
     --date=*|--speakers=*|--input=*) die "$1: write $stem ${${1#*=}:-VALUE}" ;;
+    -[dsi]?*) die "$1: write ${1[1,2]} ${${${1#-?}#=}:-VALUE}" ;;   # -d=relative, -drelative
     --verbose=*|--cpu=*|--gpu=*|--force=*|--no-diarize=*) die "$1: $stem takes no value" ;;
   esac
   [[ $stem != -[of]* ]] || die "$stem is set by this script"
@@ -173,6 +175,10 @@ check_reserved() {
      { (( ${#stem} >= 6 )) && [[ --version == $stem* ]] } ||
      { (( ${#stem} >= 4 )) && [[ --python-version == $stem* ]] }; then
     die "$stem: this script transcribes; run whisperx $stem for WhisperX's version"
+  fi
+  # --verb would reach WhisperX's own --verbose, which takes the next argument as its value.
+  if (( ${#stem} >= 6 )) && [[ $stem != --verbose && --verbose == $stem* ]]; then
+    die "$stem: write --verbose"
   fi
   [[ $stem == --?* ]] || return 0
   for name in --output_dir --output_format --print_progress; do

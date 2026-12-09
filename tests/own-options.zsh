@@ -30,6 +30,17 @@ refuse "--date=2026-01-02 10:00:00" "--date=2026-01-02 10:00:00: write --date 20
 refuse "--speakers=extract"  "--speakers=extract: write --speakers extract" --speakers=extract -i a.mp3
 refuse "--input=a.mp3"       "--input=a.mp3: write --input a.mp3" --input=a.mp3
 refuse "--date= (empty)"     "--date=: write --date VALUE" --date= -i a.mp3
+refuse "-d=relative"         "-d=relative: write -d relative" -d=relative -i a.mp3
+refuse "-drelative"          "-drelative: write -d relative" -drelative -i a.mp3
+refuse "-d= (empty)"         "-d=: write -d VALUE" -d= -i a.mp3
+refuse "-s=extract"          "-s=extract: write -s extract" -s=extract -i a.mp3
+refuse "-sextract"           "-sextract: write -s extract" -sextract -i a.mp3
+refuse "-i=a.mp3"            "-i=a.mp3: write -i a.mp3" -i=a.mp3
+refuse "-ia.mp3"             "-ia.mp3: write -i a.mp3" -ia.mp3
+for p in verb verbo verbos; do
+  refuse "--$p (a prefix of --verbose)" "--$p: write --verbose" --$p -i a.mp3
+done
+refuse "--verb=1"            "--verb: write --verbose" -i a.mp3 --verb=1
 for flag in verbose cpu gpu force no-diarize; do
   refuse "--$flag=1"         "--$flag=1: --$flag takes no value" -i a.mp3 --$flag=1
 done
