@@ -15,6 +15,22 @@
 # stderr, 1 per line, for the script to pass on. The file is written with mode 600: it holds
 # voiceprints, which are biometric data.
 #
+#   python -P lib/voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json
+#
+# match compares the speakers of a recording (the voiceprints.json that voiceprints wrote) with
+# the voice library and writes the names it would pre-fill to OUT, in this format (version 1):
+#
+#   {"version": 1,
+#    "recording": "sha256:<hex>",
+#    "guesses": {"SPEAKER_00": {"name": "Ann", "score": 0.84}, ...}}     only labels with a guess
+#
+# The rules are in docs/voice-library-plan.md, "Matching"; decide() below holds them. A missing
+# library is an empty one. A library that cannot be read, or has the wrong shape, gives 1
+# warning on stderr naming the file and no guesses, exit 0. A voiceprint in it that is invalid
+# is skipped, with 1 warning for all of them. match never writes to the library.
+# It exits 1, and writes nothing, when VOICEPRINTS cannot be used. Warnings and errors go to
+# stderr, 1 per line. OUT is written with mode 600, as above.
+#
 # The file imports only the standard library, so -P keeps this directory off sys.path.
 
 import hashlib
@@ -25,6 +41,11 @@ import sys
 
 DIM = 256
 VERSION = 1
+
+# Matching thresholds, set by the phase 0 result in docs/voice-library-plan.md (2026-12-09).
+T = 0.6         # the lowest cosine similarity that counts as the same voice
+S = 10.0        # the minimum seconds of speech of a speaker to be matched
+MARGIN = 0.05   # 2 candidates for 1 speaker within this of each other: no guess
 
 
 def is_number(x):
@@ -74,6 +95,24 @@ def sha256_of(path):
     return "sha256:" + h.hexdigest()
 
 
+def write_json(path, obj):
+    """Write obj to path atomically, mode 600. Returns None, or the reason it failed."""
+    tmp = path + ".tmp"
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(obj, f, allow_nan=False)
+            f.write("\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        return f"cannot write {path}: {e}"
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return None
+
+
 def voiceprints(json_path, audio_path, out_path):
     """Write OUT from the JSON. Returns None, or the reason nothing was written."""
     notes = []
@@ -99,27 +138,126 @@ def voiceprints(json_path, audio_path, out_path):
         recording = sha256_of(audio_path)
     except OSError as e:
         return f"cannot read {audio_path}: {e}"
-    tmp = out_path + ".tmp"
+    return write_json(out_path, {"version": VERSION, "recording": recording, "speakers": speakers})
+
+
+def cosine(a, b):
+    """Cosine similarity, rounded to 4 decimals so a score on a threshold compares exactly."""
+    return round(sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b)), 4)
+
+
+def decide(speakers, people, recording):
+    """The names to pre-fill: {label: (name, score)}, only for labels with a guess.
+
+    speakers: {label: (seconds, vector)} of the recording being matched.
+    people: {name: [(source recording id, vector), ...]}, the library.
+    recording: id of the recording being matched; its own voiceprints in the library are ignored.
+
+    A speaker with at least S seconds scores each person as the highest cosine between its
+    vector and any of the person's voiceprints. Candidates score at least T. A speaker whose 2
+    best candidates are within MARGIN of each other gets no guess. The names are then given
+    from the highest score down, each person at most once, each speaker at most once.
+    """
+    pairs = []   # (score, label, name) of every candidate of a speaker that passed the margin rule
+    for label, (seconds, vector) in speakers.items():
+        if seconds < S:
+            continue
+        scores = []
+        for name, prints in people.items():
+            own = [cosine(vector, v) for source, v in prints if source != recording]
+            if own and max(own) >= T:
+                scores.append((max(own), name))
+        scores.sort(key=lambda sn: (-sn[0], sn[1]))
+        if len(scores) > 1 and round(scores[0][0] - scores[1][0], 4) <= MARGIN:
+            continue
+        pairs += [(score, label, name) for score, name in scores]
+    guesses = {}
+    taken = set()
+    for score, label, name in sorted(pairs, key=lambda p: (-p[0], p[1], p[2])):
+        if label not in guesses and name not in taken:
+            guesses[label] = (name, score)
+            taken.add(name)
+    return guesses
+
+
+def read_library(path, warn):
+    """The library as {name: [(source recording, vector), ...]}.
+
+    A missing file is an empty library. A file that cannot be read or has the wrong shape gives 1
+    warning and an empty library. An invalid voiceprint is skipped, with 1 warning in all.
+    """
     try:
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            json.dump({"version": VERSION, "recording": recording, "speakers": speakers}, f, allow_nan=False)
-            f.write("\n")
-        os.replace(tmp, out_path)
-    except OSError as e:
-        return f"cannot write {out_path}: {e}"
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-    return None
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        warn(f"cannot use the voice library {path}, so there are no guesses: {e}")
+        return {}
+    if not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("people"), list):
+        warn(f"cannot use the voice library {path}, so there are no guesses: not a version {VERSION} library")
+        return {}
+    people = {}
+    skipped = 0
+    for person in data["people"]:
+        name = person.get("name") if isinstance(person, dict) else None
+        prints = person.get("voiceprints") if isinstance(person, dict) else None
+        if not isinstance(name, str) or not name.strip() or not isinstance(prints, list):
+            skipped += 1
+            continue
+        for vp in prints:
+            source = vp.get("source") if isinstance(vp, dict) else None
+            recording = source.get("recording") if isinstance(source, dict) else None
+            vector = vp.get("vector") if isinstance(vp, dict) else None
+            if not isinstance(recording, str) or not usable_vector(vector):
+                skipped += 1
+                continue
+            people.setdefault(name, []).append((recording, [float(x) for x in vector]))
+    if skipped:
+        warn(f"the voice library {path} has {skipped} invalid entries, which are skipped")
+    return people
+
+
+def read_speakers(path):
+    """The recording id and {label: (seconds, vector)} of a voiceprints.json, or the reason it is unusable."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, None, f"cannot read {path}: {e}"
+    if (not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("recording"), str)
+            or not isinstance(data.get("speakers"), dict)):
+        return None, None, f"{path} is not a version {VERSION} voiceprints file"
+    speakers = {}
+    for label, sp in data["speakers"].items():
+        seconds = sp.get("seconds") if isinstance(sp, dict) else None
+        vector = sp.get("vector") if isinstance(sp, dict) else None
+        if not is_number(seconds) or seconds < 0 or not usable_vector(vector):
+            print(f"{label} in {path} has no usable seconds and vector, so it is not matched", file=sys.stderr)
+            continue
+        speakers[label] = (seconds, [float(x) for x in vector])
+    return data["recording"], speakers, None
+
+
+def match(voiceprints_path, library_path, out_path):
+    """Write the guesses to OUT. Returns None, or the reason nothing was written."""
+    recording, speakers, reason = read_speakers(voiceprints_path)
+    if reason:
+        return reason
+    people = read_library(library_path, lambda msg: print(msg, file=sys.stderr))
+    guesses = {label: {"name": name, "score": score} for label, (name, score) in decide(speakers, people, recording).items()}
+    return write_json(out_path, {"version": VERSION, "recording": recording, "guesses": guesses})
 
 
 def main(argv):
-    if len(argv) != 5 or argv[1] != "voiceprints":
-        print("usage: voices.py voiceprints WHISPERX.json AUDIO OUT.json", file=sys.stderr)
+    if len(argv) == 5 and argv[1] == "voiceprints":
+        reason = voiceprints(argv[2], argv[3], argv[4])
+    elif len(argv) == 5 and argv[1] == "match":
+        reason = match(argv[2], argv[3], argv[4])
+    else:
+        print("usage: voices.py voiceprints WHISPERX.json AUDIO OUT.json\n"
+              "       voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json", file=sys.stderr)
         return 2
-    reason = voiceprints(argv[2], argv[3], argv[4])
     if reason:
         print(reason, file=sys.stderr)
         return 1
