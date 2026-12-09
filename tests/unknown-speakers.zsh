@@ -29,7 +29,7 @@ for u in '?' '??' unknown Unknown UNKNOWN '  unknown  ' 1 23 007 . .. ... .... -
 done
 
 # A name that only contains a marker word, or a digit, is a real name.
-for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' '=Ann'; do
+for r in 'Unknown Soldier' 'Ann 2' 'Speaker One' 'Person X' '1st' '-x' '?!' 'Mr. Unknown' 'Guest Star' Xavier Nana 'X 2 Y' 'Ann=Bob' 'A=1'; do
   setup r
   print -rl -- "speaker 1: $r" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
@@ -99,7 +99,7 @@ check "merge-keep-files again: same result, rc 0" '(( rc == 0 )) && grep -q "2 o
 # The header advises ?, Name? and =N.
 setup h
 check "extract header: advises ?, a name with ?, and =N, with no placeholder or blank advice" \
-  'grep -q "^# .*type ? (the label stays in the VTT)" $S && grep -q "^# .*unknown, speaker, guest, a number" $S && grep -q "^# .*such as Ann?" $S && grep -q "^# .*type =N" $S && ! grep -qi "placeholder\|blank" $S'
+  'grep -q "^# .*type ? (the label stays in the VTT)" $S && grep -q "^# .*unknown, speaker, guest, a number" $S && grep -q "^# .*such as Ann?" $S && grep -q "^# .*type =N, or =N? if unsure" $S && ! grep -qi "placeholder\|blank" $S'
 check "extract header: 7 comment lines, then 1 line per speaker" \
   '[[ $(head -n 7 $S | grep -c "^# ") == 7 && $(sed -n 8p $S) == "speaker 1: " ]]'
 
@@ -175,19 +175,89 @@ for u in '? ?' '?? ?' '? ? ?'; do
     '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "2 of 3 speakers named, 1 unknown$" out'
 done
 
-# A malformed =: an error that names speakers.txt, before the VTT is rewritten.
-for m in '=3?' '=' '=1x' '=+1' '=-1' '= ' '=3 4' '=?'; do
+# A name that starts with = must be =N or =N?. A name with letters gets the hint to drop the =.
+for m in '=Ann' '= Ann' '=1st' '=3rd' '=1x' '=Ann?' '=Ann Lee'; do
   setup m
   print -rl -- "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob' > $S
   run
-  check "malformed '$m': rc 1, says it is not =N, VTT untouched, folder kept" \
-    '(( rc == 1 )) && grep -q "speakers.txt: \".*\" is not =N; for the same person as speaker [N0-9]*, type =" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
+  check "'$m': rc 1, says it is not =N and to write a name without =, VTT untouched, folder kept" \
+    '(( rc == 1 )) && grep -qF "speakers.txt: \"$m\" is not =N; for a name, write it without =, such as Ann" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
+done
+for m in '=' '=+1' '=-1' '= ' '=3 4' '=?' '=3?4' '=3 ? ?' '=??'; do
+  setup m
+  print -rl -- "speaker 1: $m" 'speaker 2: Ann' 'speaker 3: Bob' > $S
+  run
+  check "malformed '$m': rc 1, says it is not =N or =N?, VTT untouched, folder kept" \
+    '(( rc == 1 )) && grep -q "speakers.txt: \".*\" is not =N or =N?; for the same person as speaker [N0-9]*, type =[N0-9]*, or =[N0-9]*? if unsure" err && cmp -s a.mp3.vtt $D/original.vtt && [[ -d $D ]]'
 done
 setup m2
-print -rl -- 'speaker 1: =3?' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+print -rl -- 'speaker 1: =3 4' 'speaker 2: Ann' 'speaker 3: Bob' > $S
 run
-check "=3? gives the exact message" \
-  'grep -qF "speakers.txt: \"=3?\" is not =N; for the same person as speaker 3, type =3" err'
+check "=3 4 gives the exact message" \
+  'grep -qF "speakers.txt: \"=3 4\" is not =N or =N?; for the same person as speaker 3, type =3, or =3? if unsure" err'
+setup m3
+print -rl -- 'speaker 1: Ann' 'speaker 2: =Bob' 'speaker 3: Bob' > $S
+run
+check "a bad = on a later line stops the merge before any rewrite" '(( rc == 1 )) && cmp -s a.mp3.vtt $D/original.vtt'
+
+# =N?: probably the same person as speaker N. A real name becomes uncertain.
+for ref in '=1?' '= 1 ?' '=1 ?' '=1??' '=01?' '  =  1  ?  '; do
+  setup u1
+  print -rl -- 'speaker 1: Ann' "speaker 2:$ref" 'speaker 3: Bob' > $S
+  run
+  check "probably speaker 1 ('$ref'): speaker 2 is [Ann?], speaker 1 stays [Ann], 3 of 3 named, 1 uncertain" \
+    '(( rc == 0 )) && grep -qF "[Ann]: one" a.mp3.vtt && grep -qF "[Ann?]: two" a.mp3.vtt && [[ ! -e $D ]] && grep -q "3 of 3 speakers named, 1 uncertain$" out'
+done
+setup u2
+print -rl -- 'speaker 1: Ann?' 'speaker 2: =1?' 'speaker 3: Bob' > $S
+run
+check "=N? to an uncertain name: stays Ann?, no double ?" \
+  '(( rc == 0 )) && [[ $(grep -cF "[Ann?]: " a.mp3.vtt) == 2 ]] && ! grep -qF "??" a.mp3.vtt && grep -q "3 of 3 speakers named, 2 uncertain$" out'
+setup u3
+print -rl -- 'speaker 1: ?' 'speaker 2: =1?' 'speaker 3: Bob' > $S
+run
+check "=N? to an unknown: unknown, labels kept" \
+  '(( rc == 0 )) && grep -q "^\[SPEAKER_01\]: two" a.mp3.vtt && grep -q "1 of 3 speakers named, 2 unknown$" out'
+setup u4
+print -rl -- 'speaker 1:' 'speaker 2: =1?' 'speaker 3: Bob' > $S
+run
+check "=N? to a speaker not named yet: not named yet, rc 1, folder kept" \
+  '(( rc == 1 )) && [[ -d $D ]] && grep -q "speaker 1, speaker 2 have no name yet" err'
+print -rl -- 'speaker 1: Ann' 'speaker 2: =1?' 'speaker 3: Bob' > $S
+run
+check "then naming the target finishes the merge, speaker 2 as Ann?" \
+  '(( rc == 0 )) && [[ ! -e $D ]] && grep -qF "[Ann?]: two" a.mp3.vtt'
+setup u5
+print -rl -- 'speaker 1: Ann' 'speaker 2: =3?' 'speaker 3: =1' > $S
+run
+check "=N? pointing to =M resolves through: speaker 2 is Ann?, speaker 3 is Ann" \
+  '(( rc == 0 )) && grep -qF "[Ann?]: two" a.mp3.vtt && grep -qF "[Ann]: three" a.mp3.vtt'
+setup u6
+print -rl -- 'speaker 1: Ann' 'speaker 2: =3' 'speaker 3: =1?' > $S
+run
+check "=N pointing to =M? sticks the uncertainty: speakers 2 and 3 are Ann?" \
+  '(( rc == 0 )) && grep -qF "[Ann]: one" a.mp3.vtt && grep -qF "[Ann?]: two" a.mp3.vtt && grep -qF "[Ann?]: three" a.mp3.vtt && grep -q "3 of 3 speakers named, 2 uncertain$" out'
+setup u7
+print -rl -- 'speaker 1: =4?' 'speaker 2: Bob' 'speaker 3: Cy' > $S
+run
+check "=N? to a speaker not in the file: rc 1, says so, VTT untouched" \
+  '(( rc == 1 )) && grep -q "speakers.txt: speaker 1 is the same as speaker 4, which is not in the file" err && cmp -s a.mp3.vtt $D/original.vtt'
+setup u8
+print -rl -- 'speaker 1: =1?' 'speaker 2: Bob' 'speaker 3: Cy' > $S
+run
+check "=N? to itself: rc 1" '(( rc == 1 )) && grep -q "speakers.txt: speaker 1 is the same as itself" err'
+setup u9
+print -rl -- 'speaker 1: =2?' 'speaker 2: =3' 'speaker 3: =1?' > $S
+run
+check "a circle with =N?: rc 1" '(( rc == 1 )) && grep -q "in a circle: speaker 1 = speaker 2 = speaker 3 = speaker 1" err'
+setup u10
+print -rl -- 'speaker 1: =9999999999?' 'speaker 2: Ann' 'speaker 3: Bob' > $S
+run
+check "=N? with more than 9 digits: too large" '(( rc == 1 )) && grep -q "has a speaker number that is too large" err'
+setup u11
+print -rl -- 'speaker 1: Ann' 'speaker 2: Guest 2' 'speaker 3: =2?' > $S
+run
+check "=N? to an unknown word: unknown" '(( rc == 0 )) && grep -q "^\[SPEAKER_02\]: three" a.mp3.vtt && grep -q "1 of 3 speakers named, 2 unknown$" out'
 
 # A huge number: a clear error, no zsh warning.
 setup big

@@ -105,7 +105,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    # speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT.
    # For a speaker you can never name, type ? (the label stays in the VTT). Words like
    # unknown, speaker, guest, a number, . or - count the same. If you are unsure of a
-   # name, type it with a ?, such as Ann?. For the same person as speaker N, type =N.
+   # name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.
    # Then run: vtt-transcribe.sh -s merge -i meeting.mp3
    # Lines that start with # are comments and are ignored.
    speaker 1: Anna
@@ -118,7 +118,9 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
    - `?` is a speaker you can't name. The `[SPEAKER_01]` label stays in the VTT, and the line counts as done. These count the same, in any case: `unknown`, `speaker`, `person`, `guest`, `n/a`, `na`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `x`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand` and `gast`, each alone or followed by a number (`guest 2`); a number alone; a run of only `?`, `.` or `-`; and a label such as `SPEAKER_01`. The whole name must match, so `Unknown Soldier`, `Guest Star` and `Ann 2` are real names.
    - `Ann?` is a name you are unsure of. The VTT gets `[Ann?]` as typed, and the line counts as named. A word from the list above with a `?` after it, such as `unknown?`, is unknown.
-   - `=3` is the same person as speaker 3, such as when 1 person was split into 2 speakers. `= 3` works too. Speaker 3 may itself be `=5`. The speaker gets what speaker 3 gets: a name, an uncertain name, unknown, or not named yet. A reference to a speaker that is not in the file, to the speaker itself, or in a circle is an error, and so is a malformed one such as `=3?`, `=` or `=1x`. `=Ann` is a real name.
+   - `=3` is the same person as speaker 3, such as when 1 person was split into 2 speakers. `= 3` works too. Speaker 3 may itself be `=5`. The speaker gets what speaker 3 gets: a name, an uncertain name, unknown, or not named yet. A reference to a speaker that is not in the file, to the speaker itself, or in a circle is an error.
+   - `=3?` is probably the same person as speaker 3. `=3 ?` works too. A name there becomes an uncertain name: if speaker 3 is `Ann`, this speaker gets `[Ann?]`. If speaker 3 is already `Ann?`, it stays `Ann?`, and unknown or not named yet stay as they are.
+   - A name that starts with `=` must be `=N` or `=N?`. `=Ann`, `=1st`, `=` and `=1x` are errors. To use a name, write it without the `=`.
    - An empty name means the speaker is not named yet.
 
 3. Merge the names into the VTT:

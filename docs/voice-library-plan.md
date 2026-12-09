@@ -86,7 +86,7 @@ If 2 people score within a small margin of each other for 1 speaker, the line st
 # with the right name. For a speaker you can never name, type ? (the label stays in
 # the VTT). Words like unknown, speaker, guest, a number, . or - count the same. If
 # you are unsure of a name, type it with a ?, such as Ann?. For the same person as
-# speaker N, type =N.
+# speaker N, type =N, or =N? if unsure.
 # Then run: vtt-transcribe.sh -i meeting.mp3 -s merge
 # Lines that start with # are comments and are ignored.
 speaker 1: Ann (guess 0.84)
@@ -111,6 +111,8 @@ Merge reads `Ann (guess 0.84)` as the name "Ann". It compares the final names wi
 | Typed an unknown name, such as `?` | Nothing is learned. The label stays in the VTT and the line counts as done. |
 | Typed an uncertain name, such as `Ann?` | Nothing is learned. The VTT gets `Ann?` and the line counts as named. |
 | Typed `=3` | Speaker 3's outcome applies to this speaker too. When speaker 3 is learned as a person, both labels' voiceprints go to that person: this is how 1 person split into several labels is joined. |
+| Typed `=3?` | Probably the same person as speaker 3. A real name there, such as `Ann`, becomes the uncertain name `Ann?` here. Unknown stays unknown, and not named yet stays not named yet. Nothing is learned for this speaker. |
+| Typed `=Ann` or any other name that starts with `=` and is not `=N` or `=N?` | An error that names `speakers.txt`. Write a name without the `=`. |
 | Left a line blank | Nothing. Merge then exits 1 and keeps the folder, because the speaker is not named yet. |
 
 The library keys each voiceprint by its source, the recording and the label. A later merge of the same recording therefore moves a voiceprint to its new owner instead of adding a 2nd one, and running merge twice leaves the same library as running it once. A merge learns only from speakers with at least `S` seconds of speech.
@@ -147,7 +149,9 @@ Taken on 2026-12-09:
 - A name that means "unknown for good" keeps the `[SPEAKER_NN]` label in the VTT, counts as done, and is never learned. A blank name means "not named yet": merge keeps the folder and exits 1. The unknown names are `?`, `unknown`, a name of only digits, `.`, `..`, `...`, `-`, `speaker` and `person`, matched in any case against the whole name after trimming spaces, so `Unknown Soldier` and `Ann 2` are real names. They live in 1 table in the script. Merge prints "2 of 3 speakers named, 1 unknown". A merge with no `.speakers` folder exits 0. It prints "nothing to merge: there is no <dir>; N speakers have no name in <vtt>" when labels remain, and "already merged" only when none remain.
 - More unknown names, in the same table: each unknown word (`unknown`, `speaker`, `person`, `guest`, `n/a`, `na`, `none`, `nobody`, `anonymous`, `anon`, `unk`, `x`, `tbd`, `someone` and the Dutch `onbekend`, `spreker`, `persoon`, `niemand`, `gast`), alone or followed by a number; a raw label such as `SPEAKER_01`; a run of only `?`, `.` or `-`; and digits only. They replace the shorter list in the previous decision.
 - An uncertain name is a real name followed by `?`, such as `Ann?` or `Ann ?`. The VTT gets it as typed, the line counts as named and merge counts it as uncertain, and the library never learns it. A name that is only `?`s, or an unknown word followed by `?`, is unknown.
-- `speaker 7: =3` (or `= 3`) means speaker 7 is the same as speaker 3. Chains resolve. A reference to a speaker not in the file, to itself, or in a circle is an error that names `speakers.txt`. So is a name that starts with `=` but is not a clean `=N` (`=3?`, `=`, `=1x`, `=+1`), or an N of more than 9 digits. `=Ann` is a real name. A `=N` line counts like its target. In the library, both labels' voiceprints go to the same person.
+- `speaker 7: =3` (or `= 3`) means speaker 7 is the same as speaker 3. Chains resolve. A reference to a speaker not in the file, to itself, or in a circle is an error that names `speakers.txt`. A `=N` line counts like its target. In the library, both labels' voiceprints go to the same person.
+- `speaker 7: =3?` means probably the same person as speaker 3 (`=3 ?` and `=3??` work too). Speaker 3 resolves as for `=3`, and then a real name `Ann` becomes the uncertain name `Ann?`, written to the VTT as `[Ann?]` and counted as named and uncertain. An uncertain `Ann?` stays `Ann?`, unknown stays unknown, and not named yet stays not named yet. In a chain, the uncertainty sticks once any link is `=N?`. A missing target, a reference to itself and a circle are errors, as for `=N`. The library never learns a line that is uncertain this way.
+- Every name that starts with `=` must be `=N` or `=N?`, with N at most 9 digits. Anything else (`=Ann`, `= Ann`, `=1st`, `=`, `=1x`, `=+1`, `=-1`) is an error that names `speakers.txt`, before the VTT is rewritten. This replaces the earlier rule that `=Ann` is a real name and that `=3?` is an error.
 
 ## Open decisions
 

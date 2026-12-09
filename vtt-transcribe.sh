@@ -50,9 +50,12 @@
 #                              Ann?     an unsure name: the VTT gets "Ann?" as typed and the
 #                                       line counts as named
 #                              =3       the same person as speaker 3, so the same name,
-#                                       unknown, uncertain or not-named-yet; "= 3" works too; a
-#                                       speaker not in the file, itself, a circle or a
-#                                       malformed =N such as =3? is an error
+#                                       unknown, uncertain or not-named-yet; "= 3" works too
+#                              =3?      probably the same person as speaker 3: a real name
+#                                       becomes uncertain ("Ann?"), the rest as for =3
+#                                       A speaker not in the file, itself, a circle, or a
+#                                       name that starts with = and is not =N or =N? (such
+#                                       as =Ann or =1x) is an error
 #                              (empty)  not named yet: merge exits 1 and keeps the folder
 #                            Needs ffmpeg and diarization.
 #                  merge     no transcription: write the VTT again from original.vtt, with
@@ -462,7 +465,7 @@ cut_clips() {
     "# speaker's name after the colon. Speaker N is the label SPEAKER_(N-1) in the VTT." \
     '# For a speaker you can never name, type ? (the label stays in the VTT). Words like' \
     '# unknown, speaker, guest, a number, . or - count the same. If you are unsure of a' \
-    '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N.' \
+    '# name, type it with a ?, such as Ann?. For the same person as speaker N, type =N, or =N? if unsure.' \
     "# Then run: ${SCRIPT:t} -s merge -i ${(q+)FILE}" \
     '# Lines that start with # are comments and are ignored.' > "$stage/speakers.txt"
   while read -r spk k start dur; do
@@ -497,29 +500,30 @@ classify_name() {
   fi
 }
 
-# Dies on a name that starts with = but is not a clean =N: no letters after the =, or a
-# digit first ("=3?", "=", "=1x", "=+1"), or an N of more than 9 digits. "=Ann" is a name.
+# A reference to another speaker: =N, or =N? when unsure. match[1] is N, match[2] the ?s.
+REF_RE='^=[[:space:]]*([0-9]+)([[:space:]]*\?+)?$'
+
+# Dies on a name that starts with = and is not =N or =N?, or whose N has more than 9 digits.
 check_ref() {
-  setopt local_options extended_glob
-  local digits
+  local digits=N
   [[ $1 == '='* ]] || return 0
-  if [[ $1 =~ '^=[[:space:]]*([0-9]+)$' ]]; then
+  if [[ $1 =~ $REF_RE ]]; then
     (( ${#match[1]##0#} <= 9 )) || die "$dir/speakers.txt: \"$1\" has a speaker number that is too large (at most 9 digits)"
     return 0
   fi
-  [[ $1 =~ '^=[^[:alpha:]]*$' || $1 =~ '^=[[:space:]]*[0-9]' ]] || return 0
-  digits=N
+  [[ $1 =~ '[[:alpha:]]' ]] &&
+    die "$dir/speakers.txt: \"$1\" is not =N; for a name, write it without =, such as Ann"
   [[ $1 =~ '([0-9]{1,9})' ]] && digits=${match[1]}
-  die "$dir/speakers.txt: \"$1\" is not =N; for the same person as speaker $digits, type =$digits"
+  die "$dir/speakers.txt: \"$1\" is not =N or =N?; for the same person as speaker $digits, type =$digits, or =$digits? if unsure"
 }
 
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
 # copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
-# name leaves its label in the VTT and counts as done. "=N" is the name of speaker N.
+# name leaves its label in the VTT and counts as done. "=N" is the name of speaker N, and "=N?" is that name with a ? when it is a real one.
 merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
-  integer named=0 total=0 unknown=0 uncertain=0 nlabels
+  integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
   local -a left chain counts
   local -A names unk
   if [[ $FILE == *.vtt ]]; then vtt=$FILE; else vtt=./${FILE:t}.vtt; fi
@@ -560,8 +564,10 @@ merge_speakers() {
   for n in ${(kno)names}; do
     name=$names[$n]
     chain=($n)
-    while [[ $name =~ '^=[[:space:]]*([0-9]+)$' ]]; do
+    unsure=0
+    while [[ $name =~ $REF_RE ]]; do
       t=$(( 10#$match[1] ))
+      [[ -n $match[2] ]] && unsure=1
       (( ${+names[$t]} )) || die "$dir/speakers.txt: speaker ${chain[-1]} is the same as speaker $t, which is not in the file"
       if (( ${chain[(Ie)$t]} )); then
         (( t == chain[-1] )) && die "$dir/speakers.txt: speaker $t is the same as itself"
@@ -572,6 +578,8 @@ merge_speakers() {
     done
     [[ -n $name ]] || continue
     classify_name $name
+    # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
+    if (( unsure )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
     case $REPLY in
       unknown) unknown+=1; unk[$n]=1; continue ;;
       uncertain) uncertain+=1 ;;
