@@ -14,7 +14,7 @@ WEBVTT
 [SPEAKER_01]: Sure. I sent the numbers last night.
 ```
 
-By default the cue times are clock times from the file's creation time. For a recording that started at 14:30 on 2026-12-08, and after you name the speakers, the same file reads:
+By default the cue times are clock times from when the recording started. For a recording that started at 14:30 on 2026-12-08, and after you name the speakers, the same file reads:
 
 ```
 WEBVTT - 2026-12-08
@@ -31,7 +31,7 @@ WEBVTT - 2026-12-08
 - macOS and zsh.
 - WhisperX, installed with `uv tool install --python 3.12 whisperx`.
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no check. With `--no-diarize` you need no token.
-- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, and `-s extract` cuts the clips with it.
+- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, `-s extract` cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
 
 If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) needs none of these.
 
@@ -57,7 +57,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 |---|---|
 | `-i FILE...`, `--input FILE...` | The files to transcribe. It takes every argument up to the next one that starts with `-`, so `-i *.mp3` works, and you can give it more than once. A file name that starts with `-` is given as `./-name`. |
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
-| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for the file's creation time, or `relative` (or `none`) for times from 00:00. `auto` is the default. If the default `auto` cannot read a file's creation time, the script warns and uses `relative`. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
+| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for when the recording started, or `relative` (or `none`) for times from 00:00. `auto` is the default. It takes the `creation_time` tag of an m4a, mp4 or mov file, read with `ffprobe`, in local time. Without the tag it takes the file's birth time, but only if that is not later than its modification time. A copy or a download without the tag has the time it was copied as its birth time, so give `-d` for one. If neither can be used, the default `auto` warns and uses `relative`, and an explicit `-d auto` is an error. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
 | `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
@@ -76,7 +76,7 @@ One file:
 vtt-transcribe.sh -i meeting.mp3
 ```
 
-A folder of files, with relative cue times instead of the creation time:
+A folder of files, with relative cue times instead of clock times:
 
 ```sh
 vtt-transcribe.sh -i *.mp3 -d relative

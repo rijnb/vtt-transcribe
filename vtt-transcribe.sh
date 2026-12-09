@@ -16,10 +16,13 @@
 #   --no-diarize   skip speaker separation (no Hugging Face token needed)
 #   -d, --date WHEN
 #                  cue times are clock times from WHEN instead of from 00:00;
-#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (the file's creation time) or
-#                  relative (times from 00:00; none is the same). The default is auto; when
-#                  the creation time cannot be read, the default falls back to relative
-#                  with a warning, and an explicit auto is an error.
+#                  WHEN is "[YYYY-MM-DD] HH:MM:SS", auto (when the recording started) or
+#                  relative (times from 00:00; none is the same). The default is auto: the
+#                  creation_time tag of an m4a, mp4 or mov file, read with ffprobe, in local
+#                  time; else the file's birth time, if it is not later than its modification
+#                  time. A copy or a download without the tag has the time it was copied, so
+#                  give WHEN for one. When neither can be used, the default falls back to
+#                  relative with a warning, and an explicit auto is an error.
 #                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
 #   --verbose      show WhisperX's own output instead of a progress line
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
@@ -265,21 +268,39 @@ set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"
   START_DATE=$match[2]
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
 }
+# Sets REPLY to the local time FILE's recording started, "YYYY-MM-DD HH:MM:SS", or fails.
+# First the creation_time tag (UTC) of an m4a, mp4 or mov file, which a copy keeps. Else the
+# birth time, as recorders create the file when recording starts; a copy gets a new one, so
+# a birth time later than the modification time is not the start.
+recording_start() {
+  local tag
+  local -a times
+  integer secs=0
+  if command -v ffprobe >/dev/null; then
+    tag=$(ffprobe -v error -show_entries format_tags=creation_time -of default=nw=1:nk=1 "$1" 2>/dev/null) || tag=""
+    if [[ $tag =~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})' ]]; then
+      TZ=UTC strftime -r -s secs '%Y-%m-%d %H:%M:%S' "$match[1] $match[2]" 2>/dev/null || secs=0
+    fi
+  fi
+  if (( secs <= 0 )); then
+    times=($(/usr/bin/stat -f '%B %m' "$1" 2>/dev/null)) || return 1
+    (( times[1] > 0 && times[1] <= times[2] )) || return 1
+    secs=$times[1]
+  fi
+  strftime -s REPLY '%F %T' $secs
+}
 if [[ $MODE != merge* ]]; then
   case ${WHEN:-auto} in
     relative|none) ;;
-    # A batch has this done in the run of each file. Birth time: recorders create the file
-    # when recording starts.
+    # A batch has this done in the run of each file.
     auto)
       if (( ${#FILES} == 1 )); then
-        integer birth
-        birth=$(/usr/bin/stat -f %B "$FILE" 2>/dev/null) || birth=0
-        if (( birth > 0 )); then
-          strftime -s WHEN '%F %T' $birth
-          set_start "$WHEN"
+        if recording_start "$FILE"; then
+          set_start "$REPLY"
         else
-          [[ -z $WHEN ]] || die "cannot read the creation time of $FILE; give --date HH:MM:SS or --date relative"
-          warn "cannot read the creation time of $FILE; using relative cue times"
+          [[ -z $WHEN ]] || die "cannot tell when $FILE was recorded;" \
+            "give -d \"YYYY-MM-DD HH:MM:SS\" or -d relative"
+          warn "cannot tell when $FILE was recorded; using relative cue times"
         fi
       fi ;;
     *) set_start "$WHEN" ;;

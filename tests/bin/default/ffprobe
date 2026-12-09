@@ -1,0 +1,4 @@
+#!/bin/zsh -f
+# The creation_time query: prints $FAKE_CREATION_TIME, the tag of an m4a, mp4 or mov file; empty: no tag.
+[[ -n $FAKE_CREATION_TIME ]] && print -r -- $FAKE_CREATION_TIME
+exit 0

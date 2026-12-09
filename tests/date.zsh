@@ -28,26 +28,46 @@ go --no-diarize -d '' -i a.mp3
 check "-d with an empty value: error" '(( rc == 1 )) && grep -q "needs a value" err'
 go --no-diarize -d
 check "-d without a value: error" '(( rc == 1 )) && grep -q "needs a value" err'
-# a file whose creation time cannot be read: the script with /usr/bin/stat swapped for one that reports 0
+# a file whose birth time cannot be read: the script with /usr/bin/stat swapped for one that reports 0
 fresh n2n; : > a.mp3
-mkdir sbin; print -r -- '#!/bin/zsh -f\nprint 0' > sbin/stat; chmod +x sbin/stat
-sed "s#/usr/bin/stat -f %B#$PWD/sbin/stat -f %B#" $T > nostat.sh; chmod +x nostat.sh
+mkdir sbin; print -r -- '#!/bin/zsh -f\nprint 0 0' > sbin/stat; chmod +x sbin/stat
+sed "s#/usr/bin/stat -f '%B %m'#$PWD/sbin/stat -f '%B %m'#" $T > nostat.sh; chmod +x nostat.sh
 grep -q "$PWD/sbin/stat" nostat.sh || print "FAIL setup: stat not swapped"
 rm -f nostat.sh.vtt; T2=./nostat.sh
 rm -f a.mp3.vtt; $T2 --no-diarize -i a.mp3 </dev/null >out 2>err; rc=$?
-check "default auto, no creation time: warns and goes on with relative cue times" '(( rc == 0 )) && grep -q "cannot read the creation time of a.mp3; using relative" err && [[ $(first_cue) == "00:00.000 --> 00:02.500" ]]'
+check "default auto, no birth time: warns and goes on with relative cue times" '(( rc == 0 )) && grep -q "cannot tell when a.mp3 was recorded; using relative" err && [[ $(first_cue) == "00:00.000 --> 00:02.500" ]]'
 rm -f a.mp3.vtt; $T2 --no-diarize -d auto -i a.mp3 </dev/null >out 2>err; rc=$?
-check "explicit -d auto, no creation time: error" '(( rc == 1 )) && grep -q "cannot read the creation time of a.mp3" err && [[ ! -e a.mp3.vtt ]]'
+check "explicit -d auto, no birth time: error" '(( rc == 1 )) && grep -q "cannot tell when a.mp3 was recorded; give -d \"YYYY-MM-DD HH:MM:SS\" or -d relative" err && [[ ! -e a.mp3.vtt ]]'
 rm -f a.mp3.vtt; $T2 --no-diarize -d relative -i a.mp3 </dev/null >out 2>err; rc=$?
-check "-d relative needs no creation time" '(( rc == 0 )) && ! grep -q cannot err'
+check "-d relative needs no birth time" '(( rc == 0 )) && ! grep -q cannot err'
 : > b.mp3; rm -f a.mp3.vtt
 $T2 --no-diarize -i a.mp3 b.mp3 </dev/null >out 2>err; rc=$?
-check "batch, default auto: each file's run warns and goes on" '(( rc == 0 )) && (( $(grep -c "cannot read the creation time" err) == 2 )) && [[ -f a.mp3.vtt && -f b.mp3.vtt ]]'
+check "batch, default auto: each file's run warns and goes on" '(( rc == 0 )) && (( $(grep -c "cannot tell when" err) == 2 )) && [[ -f a.mp3.vtt && -f b.mp3.vtt ]]'
 fresh n2e; : > a.mp3; : > b.mp3
 go --no-diarize -d '2026-01-02 10:00:00' -i a.mp3 b.mp3
 check "batch: an explicit date reaches both files" '(( rc == 0 )) && [[ $(first_cue) == "10:00:00.000 --> 10:00:02.500" && $(first_cue b.mp3.vtt) == "10:00:00.000 --> 10:00:02.500" ]]'
 rm -f -- *.vtt(N); go --no-diarize -d bogus -i a.mp3 b.mp3
 check "batch: a bad date stops before the first file" '(( rc == 1 )) && ! grep -q "^\[1/2\]" out && grep -q "wants" err'
+
+# auto: the creation_time tag (UTC) of an m4a, mp4 or mov file first, in local time; then the
+# birth time, unless it is later than the modification time; else none.
+fresh n2t; : > a.m4a
+FAKE_CREATION_TIME=2024-01-02T20:00:00.000000Z TZ=Asia/Tokyo go --no-diarize -i a.m4a
+check "creation_time tag: its time in local time, not the copy's birth time" '(( rc == 0 )) && [[ $(first_cue a.m4a.vtt) == "05:00:00.000 --> 05:00:02.500" && $(head -1 a.m4a.vtt) == "WEBVTT - 2024-01-03" ]]'
+rm -f a.m4a.vtt; FAKE_CREATION_TIME= go --no-diarize -i a.m4a
+check "no creation_time tag: the birth time" '(( rc == 0 )) && [[ $(head -1 a.m4a.vtt) == "WEBVTT - $(/usr/bin/stat -f %SB -t %F a.m4a)" ]]'
+fresh n2m; : > a.mp3; touch -t 202401020915 a.mp3
+go --no-diarize -i a.mp3
+check "birth time equal to the modification time: used" '(( rc == 0 )) && [[ $(first_cue) == "09:15:00.000 -->"* && $(head -1 a.mp3.vtt) == "WEBVTT - 2024-01-02" ]]'
+if [[ -x /usr/bin/SetFile ]] && /usr/bin/SetFile -d '01/02/2025 09:15:00' a.mp3 2>/dev/null &&
+   (( $(/usr/bin/stat -f %B a.mp3) > $(/usr/bin/stat -f %m a.mp3) )); then
+  rm -f a.mp3.vtt; go --no-diarize -i a.mp3
+  check "default auto, birth time after the modification time: warns, relative cue times" '(( rc == 0 )) && grep -q "cannot tell when a.mp3 was recorded; using relative" err && [[ $(first_cue) == "00:00.000 --> 00:02.500" && $(head -1 a.mp3.vtt) == WEBVTT ]]'
+  rm -f a.mp3.vtt; go --no-diarize -d auto -i a.mp3
+  check "explicit -d auto, birth time after the modification time: error" '(( rc == 1 )) && grep -q "give -d \"YYYY-MM-DD HH:MM:SS\" or -d relative" err && [[ ! -e a.mp3.vtt ]]'
+else
+  print "SKIP birth time after the modification time (needs /usr/bin/SetFile, from the Xcode command line tools)"
+fi
 
 
 # --date rewrites only timing lines, and the clips see the same timing lines.
