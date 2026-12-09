@@ -168,7 +168,7 @@ Taken on 2026-12-09:
 
 ## Open decisions
 
-- The values of `T` and `S`. Phase 0 sets them from the local recordings. Do not guess them.
+- None. Phase 0 set `T` = 0.6 and `S` = 10 seconds on 2026-12-09, see its result below.
 
 ## Phase 0: test the idea on local recordings
 
@@ -187,7 +187,29 @@ Do this before writing any script code. If the numbers don't separate, the desig
 
 Decision: if the lowest same-person score sits clearly above the highest different-person score, set `T` in that gap and build. If the ranges overlap, pre-filling would mostly guess wrong or stay blank. Then fall back to matching within 1 meeting only, or stop. That fallback compares the voiceprints of the recordings of 1 meeting with each other, without a library. The meeting gets 1 shared `speakers.txt` with every voice once, and nothing is remembered between meetings. A strict threshold matters less there, because a wrong grouping shows up when the 2 clips of 1 speaker come from different recordings.
 
-Record the result in this file as numbers and counts only, without names or file names. The first run exists locally, and nothing is recorded until the user's listening verdicts are in.
+Record the result in this file as numbers and counts only, without names or file names.
+
+### Result, 2026-12-09
+
+Go: the scores separate, and the build continues with `T` = 0.6 and `S` = 10 seconds.
+
+The set was 3 local recordings, 2 of them from the same day, with partly the same people: 13 minutes, 59 minutes and 4 hours 18 minutes of audio. WhisperX ran with `--model tiny` on the Apple GPU. Speaker separation gave 7, 15 and 10 labels. With `--min-seconds 10`, 279 cross-recording pairs remained.
+
+| Group of scores | Pairs | Scores |
+|---|---|---|
+| Cross-recording, same person by listening | 18 in 10 groups | 0.729 to 0.983 |
+| Highest cross-recording pair below those | 1 | 0.492, "mixed" by listening |
+| Cross-recording, different person by listening | 1 | 0.424 |
+| Same-recording pairs | 156 | at most 0.442 |
+
+- All 18 pairs above the gap were the same person, so there was no false merge. In groups of 3, the 3 pairwise scores agreed.
+- The lowest same-person scores, 0.729 and 0.739, all involve the recording from the other day. A change of day or room lowers the score by about 0.2, so a person gets a 2nd voiceprint rather than a wrong name.
+- `T` = 0.6 sits in the gap between 0.492 and 0.729, with a margin of more than 0.1 on both sides.
+- The 2 speakers with less than 10 seconds of speech scored at most 0.368 against anyone, so below `S` they would get a blank line, not a wrong name. Whether short voiceprints can match at all is not shown by 2 speakers.
+- Same-recording pairs are not always different people. The "mixed" pair suggests speaker separation split 1 person into 2 labels within 1 recording. That costs 1 extra name, as the plan expects.
+- This is 1 small set: 3 recordings, 1 recorder, 18 confirmed pairs. Repeat the check when a new kind of recording comes in, such as an online meeting, and move `T` if the gap closes.
+
+Found while listening: 1 clip of a confirmed speaker held several voices. Clips are cut from cue times, and speaker separation labels a cue by its main speaker, so a long cue can include other voices. This does not affect the voiceprints. It may be worth cutting clips from speaker-separation segments later.
 
 ## Build phases
 
