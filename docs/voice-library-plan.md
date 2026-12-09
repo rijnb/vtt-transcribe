@@ -45,13 +45,23 @@ The library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json
 }
 ```
 
-The recording id is the SHA-256 of the audio file, so a renamed or moved file is still the same recording. The script writes the library atomically: a temporary file in the same folder, then a rename.
+The recording id is the SHA-256 of the audio file's contents. Together with the speaker label it is the source key of a voiceprint, and it does 3 jobs:
+
+1. **A 2nd merge of 1 recording moves a voiceprint instead of adding one.** The user merges, finds that speaker 3 is Bob, not Ann, corrects the name and merges again. Merge finds the voiceprint with that source under Ann and moves it to Bob. Without the key Ann would keep a voiceprint of Bob's voice and attract wrong guesses.
+2. **A renamed, moved or copied file is still the same recording.** A key based on the file path would give 1 voice 2 voiceprints after a rename.
+3. **A recording is never matched against itself.** Extracted again with `--force` after it was learned, its speakers would match their own voiceprints at a score near 1.0: a confident guess that proves nothing. Matching skips every voiceprint whose source is the recording being matched.
+
+The hash reveals nothing about the content. Its cost is 1 read of the whole file per extract, not measured yet, expected to be a few seconds for a few hundred MB. Cheaper keys fail: size plus modification time breaks on a copy or a re-save, and a hash of the transcript changes with every WhisperX or model change.
+
+The key assumes that WhisperX gives a recording the same labels on every run. That is not tested. If phase 0 shows the labels can change between runs, job 1 also has to match the voiceprints themselves, not only the labels.
+
+The script writes the library atomically: a temporary file in the same folder, then a rename.
 
 ### Matching
 
 A speaker's score for a person is the highest cosine similarity between the speaker's voiceprint and any of that person's voiceprints. The highest counts, not an average. An average of a Teams voiceprint and a meeting-room voiceprint would lie between both and match neither well.
 
-A speaker gets a name only when 3 conditions hold:
+Voiceprints that come from the recording being matched don't count, see job 3 above. A speaker gets a name only when 3 conditions hold:
 
 1. Its score is at least the threshold `T`.
 2. It spoke at least `S` seconds in this recording.
@@ -109,7 +119,7 @@ The user needs to see and clean up the library: list the people with their numbe
 Do this before writing any script code. If the numbers don't separate, the design changes, and the build is wasted.
 
 1. The user picks 2 to 4 recordings in `$VTT_LOCAL_RECORDINGS` with partly the same people. Ideally 1 is an online meeting and 1 a live session.
-2. Run WhisperX directly per recording into a temporary folder outside the repo, with `--diarize --speaker_embeddings --output_format json`. Also run `vtt-transcribe.sh -s extract`, from inside that temporary folder, for the clips.
+2. Run WhisperX directly per recording into a temporary folder outside the repo, with `--diarize --speaker_embeddings --output_format json`. Also run `vtt-transcribe.sh -s extract`, from inside that temporary folder, for the clips. Run 1 recording twice and check that it gets the same labels and near-identical voiceprints both times, since the source key depends on that.
 3. A small tool, `tools/voice-similarity.py`, reads the JSON files and prints a table of all cross-recording speaker pairs with their cosine similarity, plus the scores of all same-recording pairs. The tool may be committed. Its input and output stay local.
 4. The user listens to clips and marks which cross-recording pairs are the same person.
 5. Compare 3 groups of scores:
