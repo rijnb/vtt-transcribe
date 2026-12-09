@@ -137,8 +137,10 @@ The same steps work for a folder:
 
 ```sh
 vtt-transcribe.sh -s extract -i *.mp3
-vtt-transcribe.sh -s merge -i *.mp3
+vtt-transcribe.sh -s merge -i *.mp3.vtt
 ```
+
+The merge takes the VTTs, as the audio files may be gone by then.
 
 A merge takes no transcription options, so `-d`, `--verbose`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
 

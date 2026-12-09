@@ -93,7 +93,7 @@
 #
 # Or for a whole folder of recordings:
 #   vtt-transcribe.sh -s extract -i *.mp3
-#   vtt-transcribe.sh -s merge -i *.mp3
+#   vtt-transcribe.sh -s merge -i *.mp3.vtt
 #
 # Defaults: model large-v3, language auto-detected, compute type float16 on a GPU and
 # int8 on the CPU.
