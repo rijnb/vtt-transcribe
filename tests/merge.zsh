@@ -40,3 +40,23 @@ for d in a.mp3.vtt.speakers a.mp3.vtt.speakers/ ./a.mp3.vtt.speakers//; do
   $T -s merge-keep-files -i $d >o8 2>e8; rc=$?; sed 's/^/  8 err| /' e8
   check "merge -i $d: merges into a.mp3.vtt" '(( rc == 0 )) && grep -qF "[Ann $d]" a.mp3.vtt && grep -q "Wrote: .*a.mp3.vtt with 2 of 2" o8'
 done
+# N of M counts the speakers in the VTT: a label without a line counts, a line without a label not.
+fresh g7count; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+print -l '# x' 'speaker 1: Ann' > $S
+$T -s merge-keep-files -i a.mp3 >o9 2>e9; rc=$?; sed 's/^/  9 out| /' o9 e9
+check "a label with no line: 1 of 2, and says to add the line" \
+  '(( rc == 1 )) && grep -q "with 1 of 2 speakers named$" o9 && grep -qF "speaker 2 has no line in ./a.mp3.vtt.speakers/speakers.txt; add \"speaker 2: \"" e9 && ! grep -q "no name yet" e9'
+print -l 'speaker 1: Ann' 'speaker 2: Bob' 'speaker 3: Cy' > $S
+$T -s merge-keep-files -i a.mp3 >o9 2>e9; rc=$?
+check "a line with no label in the VTT: 2 of 2" '(( rc == 0 )) && grep -q "with 2 of 2 speakers named$" o9'
+print -l 'speaker 1:' > $S
+$T -s merge-keep-files -i a.mp3 >o9 2>e9; rc=$?; sed 's/^/  9 err| /' e9
+check "an empty name and a missing line: both said" \
+  '(( rc == 1 )) && grep -q "speaker 1 has no name yet" e9 && grep -q "speaker 2 has no line" e9 && grep -q "with 0 of 2 speakers named$" o9'
+# A VTT without labels and without a .speakers directory, such as one from --no-diarize, was
+# never merged: there is nothing to merge. One with names in it is already merged (see (c)).
+fresh g7nolab; : > a.mp3
+FAKE_VTT=$TESTS/fixtures/nolab.vtt $T -i a.mp3 --no-diarize -d relative </dev/null >/dev/null 2>&1
+$T -s merge -i a.mp3 >o10 2>e10; rc=$?; sed 's/^/  10 out| /' o10 e10
+check "no labels, no .speakers: nothing to merge, not already merged" \
+  '(( rc == 0 )) && grep -qx "nothing to merge: no speaker labels in ./a.mp3.vtt" o10 && ! grep -q "already merged" o10'

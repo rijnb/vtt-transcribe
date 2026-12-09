@@ -68,11 +68,13 @@
 #                            prints the names it reads as unknown, if any. Run it
 #                            again after naming more speakers or correcting a name; exits
 #                            1 while a speaker has an empty name or has no line in
-#                            speakers.txt. A merge overwrites the VTT, so edit it by hand
-#                            only once naming is done. Once every speaker has a name or an
-#                            unknown name, the .speakers directory is deleted; a merge
-#                            after that exits 0 and says there is nothing to merge, or that
-#                            the VTT is already merged when no label is left.
+#                            speakers.txt. The speakers it counts are the labels in the
+#                            VTT. A merge overwrites the VTT, so edit it by hand only once
+#                            naming is done. Once every speaker has a name or an unknown
+#                            name, the .speakers directory is deleted; a merge after that
+#                            exits 0 and says there is nothing to merge, or that the VTT
+#                            is already merged when no label is left and names are. A VTT
+#                            with neither, as from --no-diarize, has nothing to merge.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -569,8 +571,8 @@ merge_speakers() {
   setopt local_options extended_glob
   local vtt dir src line name n verb t
   integer named=0 total=0 unknown=0 uncertain=0 nlabels unsure
-  local -a left chain counts read_unknown
-  local -A names unk
+  local -a chain counts read_unknown noname noline
+  local -A names labeled
   # FILE can be the .speakers directory too, with a / after it from tab completion.
   vtt=${${FILE%%/##}%.speakers}
   if [[ $vtt != *.vtt ]]; then vtt=./${vtt:t}.vtt; fi
@@ -580,11 +582,14 @@ merge_speakers() {
   if [[ ! -e $dir ]]; then
     [[ -f $vtt ]] || die "no such file: $vtt"
     nlabels=$(awk '/^\[SPEAKER_[0-9]+\]: / { if (!($1 in seen)) k++; seen[$1] } END { print k + 0 }' "$vtt")
+    # No labels left: a name on a label, such as [Ann]: , shows a merge, as WhisperX writes none.
     if (( nlabels )); then
       (( nlabels == 1 )) && verb="speaker has" || verb="speakers have"
       print -r -- "nothing to merge: there is no $dir; $nlabels $verb no name in $vtt"
-    else
+    elif grep -q '^\[[^]]*\]: ' "$vtt"; then
       print -r -- "$vtt is already merged"
+    else
+      print -r -- "nothing to merge: no speaker labels in $vtt"
     fi
     return 0
   fi
@@ -609,7 +614,12 @@ merge_speakers() {
     names[$n]=$name
   done < "$dir/speakers.txt"
 
-  total=${#names}
+  # The speakers are the labels in the VTT; a line without a label names nobody.
+  for n in $(awk '/^\[SPEAKER_[0-9]+\]: / { print substr($0, 10, index($0, "]") - 10) + 1 }' "$src"); do
+    labeled[$n]=1
+  done
+  total=${#labeled}
+  for n in ${(kno)labeled}; do (( ${+names[$n]} )) || noline+=($n); done
   for n in ${(kno)names}; do
     name=$names[$n]
     chain=($n)
@@ -625,12 +635,13 @@ merge_speakers() {
       chain+=($t)
       name=$names[$t]
     done
-    [[ -n $name ]] || continue
+    (( ${+labeled[$n]} )) || continue
+    if [[ -z $name ]]; then noname+=($n); continue; fi
     classify_name $name
     # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
     if (( unsure )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
     case $REPLY in
-      unknown) unknown+=1; unk[$n]=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
+      unknown) unknown+=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
       uncertain) uncertain+=1 ;;
     esac
     named+=1
@@ -661,17 +672,17 @@ merge_speakers() {
   (( unknown )) && counts+=("$unknown unknown")
   print -r -- "Wrote: $vtt with $named of $total speakers named${${(j:, :)counts}:+, ${(j:, :)counts}}"
 
-  left=($(awk -v unk=" ${(kj: :)unk} " '
-    /^\[SPEAKER_[0-9]+\]: / {
-      n = substr($0, 10, index($0, "]") - 10) + 1
-      if (index(unk, " " n " ")) next
-      left[n]; if (n > max) max = n
-    }
-    END { for (i = 1; i <= max; i++) if (i in left) print i }' "$vtt"))
-  if (( ${#left} )); then
-    (( ${#left} == 1 )) && verb=has || verb=have
-    die "${(j:, :)${(@)left/#/speaker }} $verb no name yet; type it in $dir/speakers.txt and merge again"
+  if (( ${#noname} )); then
+    (( ${#noname} == 1 )) && verb=has || verb=have
+    warn "${(j:, :)${(@)noname/#/speaker }} $verb no name yet; type it in $dir/speakers.txt and merge again"
   fi
+  if (( ${#noline} == 1 )); then
+    warn "speaker $noline has no line in $dir/speakers.txt; add \"speaker $noline: \", type the name after the colon and merge again"
+  elif (( ${#noline} )); then
+    warn "${(j:, :)${(@)noline/#/speaker }} have no line in $dir/speakers.txt;" \
+      "add ${(j:, :)${(@)noline/(#m)*/\"speaker $MATCH: \"}}, type each name after its colon and merge again"
+  fi
+  (( ! ${#noname} && ! ${#noline} )) || exit 1
   if [[ $MODE == merge ]]; then
     rm -rf "$dir"
     print -r -- "Removed $dir"

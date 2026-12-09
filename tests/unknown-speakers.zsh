@@ -92,7 +92,9 @@ check "all unknown: rc 0, 0 of 3 named, 3 unknown" '(( rc == 0 )) && grep -q "0 
 setup m
 print -rl -- 'speaker 1: Ann' 'speaker 2: ?' > $S
 run
-check "a label missing from speakers.txt still blocks the merge" '(( rc == 1 )) && grep -q "speaker 3 has no name yet" err && [[ -d $D ]]'
+check "a label missing from speakers.txt still blocks the merge, and says to add its line" \
+  '(( rc == 1 )) && grep -qF "speaker 3 has no line in ./a.mp3.vtt.speakers/speakers.txt; add \"speaker 3: \", type the name after the colon and merge again" err && ! grep -q "no name yet" err && [[ -d $D ]]'
+check "  and counts it among the speakers: 1 of 3 named" 'grep -q "with 1 of 3 speakers named, 1 unknown$" out'
 
 # merge-keep-files keeps the folder.
 setup k

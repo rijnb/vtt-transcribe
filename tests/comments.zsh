@@ -36,11 +36,11 @@ check "comments anywhere are ignored: 2 of 2 named, rc 0" '(( rc == 0 )) && grep
 check "a # inside a name stays in the name" 'grep -q "^\[Team #2\]: " a.mp3.vtt && grep -q "^\[Ann\]: " a.mp3.vtt'
 check "a commented-out speaker line names no speaker" '! grep -q Nobody a.mp3.vtt'
 
-# A file of comments only has no speakers: the count is 0 of 0, not a count of the comments.
+# A file of comments only names no speakers: the count is of the labels in the VTT, not of the comments.
 print -r -- '# only
 # comments' > $S
 $T -i a.mp3 -s merge-keep-files >out 2>err; rc=$?
-check "a speakers.txt of comments only: 0 of 0 speakers named" 'grep -q "0 of 0 speakers named" out'
+check "a speakers.txt of comments only: 0 of the 2 speakers in the VTT named" 'grep -q "0 of 2 speakers named" out'
 
 # A line that is not a comment is still checked.
 print -r -- '# fine
