@@ -46,3 +46,10 @@ fresh g3pipem; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/nu
 print -l 'speaker 1: Ann' 'speaker 2: Bob' > a.mp3.vtt.speakers/speakers.txt
 perl -e 'alarm 10; exec @ARGV' $T -i a.mp3 -s merge 2>err | true; rc=$pipestatus[1]
 check "merge, stdout reader gone: rc=141, names in the VTT, .speakers kept" '(( rc == 141 )) && grep -q "^\[Ann\]" a.mp3.vtt && [[ -f a.mp3.vtt.speakers/speakers.txt ]]'
+# kill -9 runs no trap: the progress monitor must notice that the script has gone and end.
+fresh g3kill; f=kill$$.mp3; : > $f
+FAKE_MODE=slow FAKE_SLEEP=4 $T -i $f </dev/null >/dev/null 2>&1 & P=$!
+sleep 1; kill -KILL $P; wait $P 2>/dev/null; sleep 2
+left=$(pgrep -f -- "zsh -f $T -i $f")
+check "kill -9: no progress monitor left after 2 s (left: ${left//$'\n'/ })" '[[ -z $left ]]'
+[[ -z $left ]] || kill ${(f)left}

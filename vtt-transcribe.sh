@@ -743,10 +743,10 @@ log_state() {
 
 mmss() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
 
-# Runs until signalled: USR1 when WhisperX succeeded, TERM otherwise. On a terminal it
-# shows every step on its own line, done steps with their time, the current one with
-# its percentage, time left and time so far, the rest dimmed. Elsewhere it prints one
-# line per step as the step starts.
+# Runs until signalled: USR1 when WhisperX succeeded, TERM otherwise, or until the script
+# has gone. On a terminal it shows every step on its own line, done steps with their
+# time, the current one with its percentage, time left and time so far, the rest dimmed.
+# Elsewhere it prints one line per step as the step starts.
 show_progress() {
   local key pct dev text stop=""
   local -a began=($SECONDS)   # began[i]: when step i started
@@ -795,6 +795,8 @@ show_progress() {
       done
     fi
     (( cur <= n )) || return 0   # all done, and drawn so
+    # A kill -9 of the script sends no signal here; $$ is the script's pid in this subshell too.
+    kill -0 $$ 2>/dev/null || return 0
     # wait, unlike sleep, returns as soon as a signal comes in.
     sleep 1 & wait $! || true
   done
