@@ -741,7 +741,7 @@ CMD=("$PY" -P "$LIB/whisperx_run.py" $DEVICE $$ "$FILE"
 
 # Python warnings (torchcodec/FFmpeg, std() degrees of freedom) are noise here; real errors still show.
 # An operation the Apple GPU lacks then runs on the CPU, instead of failing.
-export PYTHONWARNINGS=ignore PYTHONUNBUFFERED=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTHONWARNINGS=ignore PYTHONUNBUFFERED=1 PYTORCH_ENABLE_MPS_FALLBACK=1 PYANNOTE_METRICS_ENABLED=false
 
 # The steps WhisperX goes through: the key log_state reports, and the name shown.
 STEP_KEYS=(loading transcribing aligning)

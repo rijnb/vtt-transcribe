@@ -62,3 +62,8 @@ run env -u HF_TOKEN VTT_TRANSCRIBE_PY=$STUBS/default/python $T -i a.mp3
 check "single with a caller value: HF_TOKEN still required" '(( rc == 1 )) && grep -q "HF_TOKEN is not set" out'
 run env PATH=$STUBS/no-ffmpeg:/usr/bin:/bin VTT_TRANSCRIBE_PY=$STUBS/default/python $T -i a.mp3 --speakers extract
 check "single with a caller value: ffmpeg still required" '(( rc == 1 )) && grep -q "ffmpeg not found" out'
+
+# pyannote's usage reports are off for WhisperX, whatever the caller exported.
+fresh f6a; : > a.mp3
+rm -f $FAKE_ENVLOG.metrics; run env PYANNOTE_METRICS_ENABLED=true $T -i a.mp3
+check "pyannote telemetry is off for WhisperX, even when the caller turned it on" '(( rc == 0 )) && [[ $(<$FAKE_ENVLOG.metrics) == false ]]'

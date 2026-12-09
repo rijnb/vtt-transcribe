@@ -1,4 +1,8 @@
 #!/bin/zsh -f
-# Records VTT_TRANSCRIBE_PY as WhisperX (more than 3 args) sees it in $FAKE_ENVLOG, then acts as the default stub.
-(( $# > 3 )) && print -r -- "whisperx env: ${VTT_TRANSCRIBE_PY-unset}" >> $FAKE_ENVLOG
+# Records VTT_TRANSCRIBE_PY as WhisperX (more than 3 args) sees it in $FAKE_ENVLOG, and
+# PYANNOTE_METRICS_ENABLED in $FAKE_ENVLOG.metrics, then acts as the default stub.
+if (( $# > 3 )); then
+  print -r -- "whisperx env: ${VTT_TRANSCRIBE_PY-unset}" >> $FAKE_ENVLOG
+  print -r -- "${PYANNOTE_METRICS_ENABLED-unset}" >> $FAKE_ENVLOG.metrics
+fi
 exec ${0:A:h}/../default/python "$@"
