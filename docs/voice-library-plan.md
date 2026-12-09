@@ -1,6 +1,6 @@
 # Voice library: pre-filled speaker names
 
-Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 4 are done and the other 4 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
+Handover plan, written 2026-12-08 and updated 2026-12-09. Build phases 1 to 5 are done and the other 3 phases are not built yet. Work continues on branch `feature/voice-library`, which starts at `main` plus a `.gitignore` for recordings.
 
 The goal, in the user's words: store the voiceprints of named speakers, so that for a new recording the known names are already filled in `speakers.txt`. When the user edits a name by hand, the script must notice. And 1 speaker may get 2 voiceprints, for example from an online meeting and from a live session where the microphone sounded different.
 
@@ -67,7 +67,7 @@ The hash reveals nothing about the content. Its cost is 1 read of the whole file
 
 The key assumes that WhisperX gives a recording the same labels on every run. That is not tested. If phase 0 shows the labels can change between runs, job 1 also has to match the voiceprints themselves, not only the labels.
 
-The script writes the library atomically: a temporary file in the same directory, then a rename.
+The script writes the library atomically: a temporary file in the same directory, then a rename. As built: `voices.json.tmp`, synced before the rename, mode 600, in a directory of mode 700, under an exclusive `flock` on `voices.json.lock` next to it, held from the read to the rename. The lock file stays.
 
 ### Matching
 
@@ -162,6 +162,18 @@ The library keys each voiceprint by its source, the recording and the label. A l
 
 Hand edits to the VTT itself are not noticed. Only `speakers.txt` counts, which matches the existing rule to edit the VTT by hand only once naming is done.
 
+As built in build phase 5. Merge writes 1 line per speaker that has a line and a label to a file in its work directory: the label, the state (`named`, `uncertain`, `unknown`, `blank` or `choice`) and the name as resolved, so `=N` already has its target's name and `=N?` is `uncertain`. It then runs `lib/voices.py learn VOICEPRINTS.json GUESSES.json STATES.tsv LIBRARY.json` with WhisperX's Python, right after it writes the VTT, so also before a merge that exits 1. `learn()` is the pure rule, from the library, the recording and the states to the new library:
+
+- Every voiceprint whose `source.recording` is this recording leaves the library. Then each `named` speaker with at least `S` seconds gets 1 voiceprint under its name, matched exactly, case included. A new name is a new person at the end of the list.
+- A voiceprint that stays with the same person, same recording and label, keeps its place and its `added` date, and only its seconds and vector are refreshed. So the same merge twice gives a byte-identical library, also on another day and after merges of other recordings.
+- A person that lost its last voiceprint this way is removed. A person or voiceprint entry the script cannot read is kept as it is, and does not count toward the cap.
+- The cap of 10 applies to each person that gained a voiceprint: the oldest by `added` goes, on the same date one from another recording before one of this recording, then the earlier one in the list.
+- The file is written only when the library changes. With no library and nothing to learn, nothing is made, the directory neither.
+
+The report on stdout is `Learned: 2 voices (Ann, Bob)`, with each name once, and `Corrected: speaker 3 was guessed Ann, named Bob`, joined with `; ` for more. A correction is a learned speaker whose name differs from its guess in `guesses.json`. A tie in `ties` is not a guess, so resolving it is not a correction. Nothing learned prints nothing, also when voiceprints were removed.
+
+A library that cannot be read or is not version 1, and a library path that is a directory, give the warning `voices: nothing learned: cannot use the voice library <path>: <why>`, and the file stays as it was. Without WhisperX's Python (none, a launcher without a Python, or Python below 3.11), merge works as before and warns `voices: nothing learned, as learning needs WhisperX's Python: <why>`. The script's `find_py` finds that Python for both transcribing and learning. A `.speakers` directory without `voiceprints.json` learns nothing, without a warning. `voices.py` turns INT, TERM and HUP into an exit through its `finally` clauses, which remove the temporary file, so a signal leaves the old library or the new one.
+
 ### Managing the library
 
 The option is `--voices MODE`, with `-v MODE` as its short form:
@@ -250,8 +262,8 @@ Each phase ends with its tests green on the branch and a commit. The test suite 
 2. **Done: voiceprints in extract.** In `-s extract`, ask WhisperX for `--speaker_embeddings` and JSON output next to the VTT. Write `voiceprints.json` into the `.speakers` directory. Tests: the stub `python` in `tests/bin/default/` writes a JSON with fixed synthetic vectors.
 3. **Done: library and matching.** `lib/voices.py match`, tests in `tests/voices-match.zsh`. Planned as: a Python part in `lib/` (for example `lib/voices.py`), run by WhisperX's own Python as `lib/whisperx_run.py` is, with numpy, reads the library and the voiceprints and writes `guesses.json`. Tests: synthetic vectors for the same-recording rule, the margin rule, the `S` minimum, and the best-of-several-voiceprints rule.
 4. **Done: pre-filled `speakers.txt`.** Extract runs `match` and writes the guesses with their marker, and the near-tie hint `Ann|Bob (guess 0.62|0.58)`. Merge strips the marker and counts a name with a `|` as not named yet. Tests in `tests/prefill.zsh` and `tests/voices-match.zsh`.
-5. **Learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently. Tests: every row of the merge table above, a 2nd merge with a corrected name, a merge interrupted by a signal, and an unreadable library.
-6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`, and the cap of 10 voiceprints per person. Tests per command, including `forget` with a regex that matches part of a name only, a regex that matches nobody, and an 11th voiceprint dropping the oldest.
+5. **Done: learning in merge.** Merge compares with `guesses.json` and updates the library atomically and idempotently, with the cap of 10. Tests in `tests/learn.zsh`: every row of the merge table above, a 2nd merge with a corrected name, the same merge twice, the cap, 2 merges at once, a merge interrupted by a signal, an unreadable library and no WhisperX.
+6. **Library management**: `--voices learn`, `off`, `list`, `rename`, `forget` and `trim`. `rename` into an existing person applies the cap of 10 too. Tests per command, including `forget` with a regex that matches part of a name only, and a regex that matches nobody.
 7. **End to end with generated speech.** `tests/e2e.zsh` makes 2 recordings with `say`, the same 2 voices in a different order. Run extract and merge on the 1st, then extract on the 2nd: both names must be pre-filled. Use a temporary `XDG_CONFIG_HOME`, so the test never touches the real library.
 8. **Help and README**, including the privacy note and how to forget a person.
 

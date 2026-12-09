@@ -65,7 +65,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
-| `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
+| `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, teaches the [voice library](#the-voice-library) the named voices, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
 | `-h`, `--help` | Show the help. |
 
 Everything else goes to WhisperX. An option you give to WhisperX takes the next argument as its value, except `--no_align`, `--return_char_alignments`, `--speaker_embeddings`, and `--suppress_numerals`, which take none. That is how the script tells a value from a stray file name.
@@ -131,7 +131,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    speaker 2: Anna|Pieter (guess 0.62|0.58)
    ```
 
-   A name with a `|` is a choice, not a name. Keep 1 name and type it over the line. The merge treats a line that still has a `|`, even `Anna|Pieter?`, as not named yet: it says `speaker 2 has 2 candidates (Anna|Pieter); keep 1 name and merge again`, exits 1 and keeps the directory. It never writes such a line into the VTT. So a real name must not contain `|`. If a third person is also within 0.05 of the best, or the best is below 0.6, the line stays blank. Without a library, or without a speaker the library knows, every name is blank. If the library cannot be read, extract warns once and leaves the names blank. The merge does not add to the library yet.
+   A name with a `|` is a choice, not a name. Keep 1 name and type it over the line. The merge treats a line that still has a `|`, even `Anna|Pieter?`, as not named yet: it says `speaker 2 has 2 candidates (Anna|Pieter); keep 1 name and merge again`, exits 1 and keeps the directory. It never writes such a line into the VTT. So a real name must not contain `|`. If a third person is also within 0.05 of the best, or the best is below 0.6, the line stays blank. Without a library, or without a speaker the library knows, every name is blank. If the library cannot be read, extract warns once and leaves the names blank. The merge fills the library, see [The voice library](#the-voice-library).
 
    Some names mean something special:
 
@@ -162,6 +162,23 @@ vtt-transcribe.sh -s merge -i *.mp3.vtt
 The merge takes the VTTs, as the audio files may be gone by then.
 
 A merge takes no transcription options, so `-d`, `--verbose`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
+
+### The voice library
+
+Each merge learns the voices it names, so that a later extract can fill in the names. The voice library is 1 file, `${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/voices.json`. After it writes the VTT, the merge prints what it learned:
+
+```
+Learned: 2 voices (Anna, Pieter)
+Corrected: speaker 1 was guessed Pieter, named Anna
+```
+
+A speaker is learned when its name is a real name and it has at least 10 seconds of speech. Its voiceprint from `voiceprints.json` goes to the person of that name in the library, or to a new person if the library has no one of that name. Names match exactly, so `anna` is not `Anna`. A speaker with `=3` goes to speaker 3's person, which is how 2 labels of 1 person end up together. Unknown and uncertain names, `=3?`, empty names and choices such as `Anna|Pieter` teach nothing. The `Corrected` line lists each guess you typed another name over. A guess you kept, or a near tie you resolved, is not a correction.
+
+The library knows each voiceprint by its recording and label. So every merge first removes the voiceprints of this recording, then adds the ones it learns. Merging again after you correct a name moves the voiceprint to the right person, a name you change to `?`, `Anna?` or empty loses its voiceprint again, and the same merge twice leaves the same library. A merge that exits 1 because some speaker has no name yet still learns from the others. A person keeps at most 10 voiceprints. When a merge adds an 11th, the oldest goes.
+
+The library holds, for each person, the name and the voiceprints. A voiceprint is 256 numbers, the seconds of speech, the date it was added, the speaker label, and the SHA-256 of the audio file's contents. It holds no file names and no audio. Voiceprints are biometric data: the library stays on your machine, with mode 600 in a directory of mode 700. Do not share or commit it. Before you use it on other people's voices, check what your employer's privacy rules say. To undo all learning, delete `voices.json`. The next merge starts a new one.
+
+Learning runs with WhisperX's Python. Without WhisperX, or when the library cannot be read, the merge still writes the VTT, warns that nothing was learned and why, and leaves the library as it was. A recording extracted before `voiceprints.json` existed teaches nothing, without a warning. 2 merges at the same time wait for each other, and a merge that is stopped leaves the old library or the new one, never a part of one.
 
 ### Pass options to WhisperX
 

@@ -43,13 +43,31 @@
 # SPEAKER_NN, a name with a control character or a |, with spaces around it or starting with =) is left
 # out, with a warning on stderr. It exits 1 when GUESSES.json cannot be used.
 #
+#   python -P lib/voices.py learn VOICEPRINTS.json GUESSES.json STATES.tsv LIBRARY.json
+#
+# learn updates the voice library with the speakers of 1 recording, as a merge named them.
+# STATES has 1 line per speaker: the label, a tab, the state (named, uncertain, unknown, blank or
+# choice), a tab and the name as merge resolved it, so =N already has its target's name. GUESSES
+# may be missing. The rules are in docs/voice-library-plan.md, "Merge, and noticing edits";
+# learn() below holds them: every voiceprint of this recording leaves the library, then each
+# named speaker with at least S seconds gets 1 under its name, at most CAP per person. It prints
+# what it learned on stdout, "Learned: 2 voices (Ann, Bob)" and, for a guess the user replaced,
+# "Corrected: speaker 3 was guessed Ann, named Bob". The library is written atomically, mode 600
+# in a directory of mode 700, under an exclusive lock on LIBRARY.lock, and only when it changes.
+# It exits 1, prints "nothing learned: <why>" on stderr and leaves the library as it was when
+# VOICEPRINTS or the library cannot be used. A person or voiceprint in the library that it
+# cannot read is kept as it is.
+#
 # The file imports only the standard library, so -P keeps this directory off sys.path.
 
+import datetime
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import signal
 import sys
 
 DIM = 256
@@ -59,6 +77,7 @@ VERSION = 1
 T = 0.6         # the lowest cosine similarity that counts as the same voice
 S = 10.0        # the minimum seconds of speech of a speaker to be matched
 MARGIN = 0.05   # 2 candidates for 1 speaker within this of each other: no guess
+CAP = 10        # the most voiceprints a person keeps; learning drops the oldest
 
 
 def is_number(x):
@@ -115,6 +134,8 @@ def write_json(path, obj):
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(obj, f, allow_nan=False)
             f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except OSError as e:
         return f"cannot write {path}: {e}"
@@ -204,45 +225,66 @@ def decide(speakers, people, recording):
     return guesses, ties
 
 
+def load_library(path):
+    """The library file's data, or the reason it cannot be used. A missing file is an empty library."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {"version": VERSION, "people": []}, None
+    except (OSError, ValueError) as e:
+        return None, str(e)
+    if not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("people"), list):
+        return None, f"not a version {VERSION} library"
+    return data, None
+
+
+def person_name(person):
+    """The name of a library person entry, or None when it is not one this file can use."""
+    name = person.get("name") if isinstance(person, dict) else None
+    prints = person.get("voiceprints") if isinstance(person, dict) else None
+    return name if isinstance(name, str) and name.strip() and isinstance(prints, list) else None
+
+
+def source_of(vp):
+    """The (recording, label) of a library voiceprint, or None when it has no recording."""
+    source = vp.get("source") if isinstance(vp, dict) else None
+    recording = source.get("recording") if isinstance(source, dict) else None
+    return (recording, source.get("label")) if isinstance(recording, str) else None
+
+
+def usable_voiceprint(vp):
+    return source_of(vp) is not None and usable_vector(vp.get("vector"))
+
+
 def read_library(path, warn):
     """The library as {name: [(source recording, vector), ...]}.
 
     A missing file is an empty library. A file that cannot be read or has the wrong shape gives 1
     warning and an empty library. An invalid voiceprint is skipped, with 1 warning in all.
     """
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as e:
-        warn(f"cannot use the voice library {path}, so there are no guesses: {e}")
-        return {}
-    if not isinstance(data, dict) or data.get("version") != VERSION or not isinstance(data.get("people"), list):
-        warn(f"cannot use the voice library {path}, so there are no guesses: not a version {VERSION} library")
+    data, reason = load_library(path)
+    if reason:
+        warn(f"cannot use the voice library {path}, so there are no guesses: {reason}")
         return {}
     people = {}
     skipped = 0
     for person in data["people"]:
-        name = person.get("name") if isinstance(person, dict) else None
-        prints = person.get("voiceprints") if isinstance(person, dict) else None
-        if not isinstance(name, str) or not name.strip() or not isinstance(prints, list):
+        name = person_name(person)
+        if name is None:
             skipped += 1
             continue
-        for vp in prints:
-            source = vp.get("source") if isinstance(vp, dict) else None
-            recording = source.get("recording") if isinstance(source, dict) else None
-            vector = vp.get("vector") if isinstance(vp, dict) else None
-            if not isinstance(recording, str) or not usable_vector(vector):
+        for vp in person["voiceprints"]:
+            if not usable_voiceprint(vp):
                 skipped += 1
                 continue
-            people.setdefault(name, []).append((recording, [float(x) for x in vector]))
+            people.setdefault(name, []).append((source_of(vp)[0], [float(x) for x in vp["vector"]]))
     if skipped:
         warn(f"the voice library {path} has {skipped} invalid entries, which are skipped")
     return people
 
 
-def read_speakers(path):
+def read_speakers(path, use="matched"):
     """The recording id and {label: (seconds, vector)} of a voiceprints.json, or the reason it is unusable."""
     try:
         with open(path) as f:
@@ -257,7 +299,7 @@ def read_speakers(path):
         seconds = sp.get("seconds") if isinstance(sp, dict) else None
         vector = sp.get("vector") if isinstance(sp, dict) else None
         if not is_number(seconds) or seconds < 0 or not usable_vector(vector):
-            print(f"{label} in {path} has no usable seconds and vector, so it is not matched", file=sys.stderr)
+            print(f"{label} in {path} has no usable seconds and vector, so it is not {use}", file=sys.stderr)
             continue
         speakers[label] = (seconds, [float(x) for x in vector])
     return data["recording"], speakers, None
@@ -309,6 +351,153 @@ def guess_lines(path, warn):
     return [f"{n}\t{found[n]}" for n in sorted(found)], None
 
 
+def capped(prints, recording):
+    """prints with the oldest usable voiceprints dropped until CAP remain.
+
+    The oldest has the lowest "added"; on the same day one from another recording goes first,
+    then the earlier one in the list. A voiceprint that is not usable never counts and stays.
+    """
+    usable = [i for i, vp in enumerate(prints) if usable_voiceprint(vp)]
+    if len(usable) <= CAP:
+        return prints
+
+    def age(i):
+        added = prints[i].get("added")
+        return (added if isinstance(added, str) else "", source_of(prints[i])[0] == recording, i)
+
+    drop = set(sorted(usable, key=age)[:len(usable) - CAP])
+    return [vp for i, vp in enumerate(prints) if i not in drop]
+
+
+def learn(data, recording, speakers, states, guesses, today):
+    """The library after a merge of 1 recording: (new data, learned, corrections).
+
+    data: the library (load_library), which is not changed. recording: the recording's id.
+    speakers: {label: (seconds, vector)} of the recording. states: [(label, state, name)] as
+    merge resolved them. guesses: {label: name} that extract filled in. today: the "added" date
+    of a new voiceprint.
+
+    Every voiceprint of this recording leaves the library, then each speaker whose state is
+    named and that has at least S seconds gets 1 under its name, matched exactly: learned is
+    [(label, name)]. So a 2nd merge moves a corrected voiceprint, and the same merge twice gives
+    the same library: a voiceprint that stays with its person keeps its place and its "added".
+    A person left without voiceprints by this goes, and a new name is a new person at the end.
+    corrections is [(label, guessed name, name)] for the learned speakers whose guess the user
+    replaced. A person entry that person_name() cannot read is kept as it is.
+    """
+    learned = [(label, name) for label, state, name in states
+               if state == "named" and label in speakers and speakers[label][0] >= S]
+    want = dict(learned)
+    people, lost, kept = [], set(), set()
+    for person in data["people"]:
+        name = person_name(person)
+        if name is None:
+            people.append(person)
+            continue
+        prints = []
+        for vp in person["voiceprints"]:
+            source = source_of(vp)
+            if source is None or source[0] != recording:
+                prints.append(vp)
+            elif want.get(source[1]) == name and source[1] not in kept:
+                kept.add(source[1])
+                seconds, vector = speakers[source[1]]
+                prints.append({**vp, "seconds": seconds, "vector": vector})
+            else:
+                lost.add(len(people))
+        people.append({**person, "voiceprints": prints})
+    first = {}
+    for i, person in enumerate(people):
+        name = person_name(person)
+        if name is not None:
+            first.setdefault(name, i)
+    gained = set()
+    for label, name in learned:
+        if label in kept:
+            continue
+        if name not in first:
+            first[name] = len(people)
+            people.append({"name": name, "voiceprints": []})
+        seconds, vector = speakers[label]
+        people[first[name]]["voiceprints"].append(
+            {"source": {"recording": recording, "label": label}, "added": today, "seconds": seconds, "vector": vector})
+        gained.add(first[name])
+    for i in gained:
+        people[i]["voiceprints"] = capped(people[i]["voiceprints"], recording)
+    people = [person for i, person in enumerate(people) if i not in lost or person["voiceprints"]]
+    corrections = [(label, guesses[label], name) for label, name in learned
+                   if label in guesses and guesses[label] != name]
+    return {**data, "people": people}, learned, corrections
+
+
+def read_states(path):
+    """[(label, state, name)] of a STATES.tsv."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return [tuple(line.rstrip("\n").split("\t", 2)) for line in f if line.count("\t") >= 2]
+
+
+def read_guesses(path, warn):
+    """{label: name} of a guesses.json. A missing file has none."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return {label: g["name"] for label, g in data["guesses"].items() if isinstance(g["name"], str)}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        warn(f"cannot read {path}, so no correction is reported: {e}")
+        return {}
+
+
+def speaker_of(label):
+    m = re.fullmatch(r"SPEAKER_([0-9]{1,9})", label)
+    return f"speaker {int(m.group(1)) + 1}" if m else label
+
+
+def learn_files(voiceprints_path, guesses_path, states_path, library_path, warn):
+    """Learn into the library. Returns (the report lines, None), or (None, why nothing was learned)."""
+    recording, speakers, reason = read_speakers(voiceprints_path, "learned")
+    if reason:
+        return None, reason
+    try:
+        states = read_states(states_path)
+    except OSError as e:
+        return None, f"cannot read {states_path}: {e}"
+    guesses = read_guesses(guesses_path, warn)
+    today = datetime.date.today().isoformat()
+    empty = {"version": VERSION, "people": []}
+    if not os.path.lexists(library_path) and not learn(empty, recording, speakers, states, guesses, today)[1]:
+        return [], None   # no library, and nothing to start one with
+    directory = os.path.dirname(library_path) or "."
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        os.chmod(directory, 0o700)   # it holds voiceprints, which are biometric data
+        lock = os.open(library_path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        return None, f"cannot use the directory of the voice library, {directory}: {e}"
+    try:
+        # Held from the read to the rename, so 2 merges at once cannot lose each other's voices.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data, reason = load_library(library_path)
+        if reason:
+            return None, f"cannot use the voice library {library_path}: {reason}"
+        new, learned, corrections = learn(data, recording, speakers, states, guesses, today)
+        if new != data:
+            reason = write_json(library_path, new)
+            if reason:
+                return None, reason
+    finally:
+        os.close(lock)
+    lines = []
+    if learned:
+        names = ", ".join(dict.fromkeys(name for _, name in learned))
+        lines.append(f"Learned: {len(learned)} voice{'s' if len(learned) > 1 else ''} ({names})")
+    if corrections:
+        lines.append("Corrected: " + "; ".join(f"{speaker_of(label)} was guessed {guessed}, named {name}"
+                                               for label, guessed, name in corrections))
+    return lines, None
+
+
 def main(argv):
     if len(argv) == 5 and argv[1] == "voiceprints":
         reason = voiceprints(argv[2], argv[3], argv[4])
@@ -318,10 +507,21 @@ def main(argv):
         lines, reason = guess_lines(argv[2], lambda msg: print(msg, file=sys.stderr))
         if lines:
             print("\n".join(lines))
+    elif len(argv) == 6 and argv[1] == "learn":
+        # A signal ends it through the finally clauses, which remove the temporary file: the
+        # library is then the old one or, once renamed, the new one.
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, lambda n, _: sys.exit(128 + n))
+        lines, reason = learn_files(argv[2], argv[3], argv[4], argv[5], lambda msg: print(msg, file=sys.stderr))
+        if reason:
+            reason = "nothing learned: " + reason
+        elif lines:
+            print("\n".join(lines))
     else:
         print("usage: voices.py voiceprints WHISPERX.json AUDIO OUT.json\n"
               "       voices.py match VOICEPRINTS.json LIBRARY.json OUT_GUESSES.json\n"
-              "       voices.py guess-lines GUESSES.json", file=sys.stderr)
+              "       voices.py guess-lines GUESSES.json\n"
+              "       voices.py learn VOICEPRINTS.json GUESSES.json STATES.tsv LIBRARY.json", file=sys.stderr)
         return 2
     if reason:
         print(reason, file=sys.stderr)

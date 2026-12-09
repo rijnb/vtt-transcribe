@@ -72,7 +72,8 @@
 #                            not a name: keep 1 name, or the merge exits 1 and keeps the
 #                            directory, so a real name must not contain |. Guesses are
 #                            also written to guesses.json in the directory. Extract only
-#                            reads the library, and without one every name is blank.
+#                            reads the library, and without one every name is blank. The
+#                            library is filled by merge, see below.
 #                            Special names:
 #                              ?        a speaker you can't name: the label stays in the VTT
 #                                       and the line counts as done. These count the same,
@@ -108,6 +109,24 @@
 #                            to merge, or that the VTT is already merged when no label is
 #                            left and names are. A VTT with neither, as from --no-diarize,
 #                            has nothing to merge.
+#                            A merge also learns: each speaker with a real name and at
+#                            least 10 s of speech puts its voiceprint, from voiceprints.json,
+#                            under that name in the voice library, ${XDG_CONFIG_HOME:-~/.config}/
+#                            vtt-transcribe/voices.json, so a later extract can fill the name
+#                            in. It prints "Learned: 2 voices (Ann, Bob)", and for a guess
+#                            you replaced "Corrected: speaker 3 was guessed Ann, named Bob".
+#                            A name matches a person in the library exactly, case included;
+#                            =N joins speaker N's person. Unknown, uncertain (also =N?),
+#                            blank and Ann|Bob names teach nothing. A merge first removes
+#                            this recording's voiceprints, so merging again after a
+#                            correction moves a voiceprint, and the same merge twice changes
+#                            nothing. A merge that exits 1 learns too. A person keeps at
+#                            most 10 voiceprints, the oldest go. The library holds names and
+#                            voiceprints, biometric data that stays on your machine, and the
+#                            SHA-256 of each audio file, no file names; to undo all learning,
+#                            delete voices.json. Learning needs WhisperX: without it, or with
+#                            a library it cannot read, the merge works and warns that nothing
+#                            was learned.
 #                  merge-keep-files
 #                            as merge, but keep the .speakers directory
 #                  A merge takes no transcription options: not -d, --verbose, --cpu, --gpu,
@@ -165,6 +184,7 @@ setopt err_return pipe_fail
 
 SCRIPT=${0:A}   # inside a function $0 is the function name
 LIB=${SCRIPT:h}/lib   # the Python files; ${0:A} resolves a symlink, so a link on PATH finds them
+LIBRARY=${XDG_CONFIG_HOME:-$HOME/.config}/vtt-transcribe/voices.json   # the voice library
 
 # The help is the comment above, with the name the script has.
 usage() {
@@ -398,6 +418,22 @@ fi
 PY=""
 (( ${#FILES} > 1 )) || PY=${VTT_TRANSCRIBE_PY:-}
 unset VTT_TRANSCRIBE_PY
+# Sets PY to WhisperX's Python, which runs lib/, or returns 1 with the reason in REPLY.
+find_py() {
+  local wx pyver
+  wx=$(command -v whisperx) || { REPLY="whisperx not found"; return 1; }
+  # The launcher's first line names its Python; a /bin/sh trampoline does not.
+  PY=$(head -n 1 "$wx")
+  PY=${PY#\#!}
+  [[ -x $PY && ${PY:t} == python* ]] || { REPLY="cannot find WhisperX's Python in the first line of $wx"; PY=""; return 1; }
+  # WhisperX installs on Python 3.10, which lacks -P (see CMD below); -I works there.
+  pyver=$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || pyver=""
+  [[ $pyver =~ '^([0-9]+)\.([0-9]+)$' ]] || { REPLY="cannot run WhisperX's Python, $PY"; PY=""; return 1; }
+  (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) || {
+    REPLY="WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with: uv tool install --python 3.12 whisperx"
+    PY=""; return 1
+  }
+}
 if transcribes; then
   if (( DIARIZE )); then
     # The model WhisperX loads: its default, or the last --diarize_model in any form argparse takes.
@@ -448,17 +484,7 @@ then run: export HF_TOKEN=<the token>${alt:+${nl}Or use $alt.}")
     exit 1
   fi
   if [[ -z $PY ]]; then
-    WHISPERX=$(command -v whisperx)
-    # The launcher's first line names its Python; a /bin/sh trampoline does not.
-    PY=$(head -n 1 "$WHISPERX")
-    PY=${PY#\#!}
-    [[ -x $PY && ${PY:t} == python* ]] || die "cannot find WhisperX's Python in the first line of $WHISPERX"
-    # WhisperX installs on Python 3.10, which lacks -P (see CMD below); -I works there.
-    pyver=$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || pyver=""
-    [[ $pyver =~ '^([0-9]+)\.([0-9]+)$' ]] || die "cannot run WhisperX's Python, $PY"
-    (( match[1] > 3 || match[1] == 3 && match[2] >= 11 )) ||
-      die "WhisperX runs on Python $pyver, and this script needs 3.11 or later; reinstall it with:" \
-        "uv tool install --python 3.12 whisperx"
+    find_py || die "$REPLY"
     # One Python check of the diarization model: the hub's access, for a name, and where the
     # pipeline runs. A pipeline class in a pyannoteai module uploads the audio to pyannoteAI's
     # servers. The name goes into a Python string.
@@ -638,18 +664,16 @@ cut_clips() {
 GUESS_RE='[[:space:]]*\(guess [0-9]+\.[0-9]+(\|[0-9]+\.[0-9]+)?\)$'
 
 # The names the voice library guesses, in GUESSED: speaker number -> "Ann (guess 0.84)". Matches the
-# voiceprints of this recording (see write_voiceprints) with ${XDG_CONFIG_HOME:-~/.config}/vtt-transcribe/
-# voices.json, and writes guesses.json next to them. Nothing to match, no library or no guess
-# leaves GUESSED empty without a word; a failure warns, and the names stay blank. It never
-# writes the library.
+# voiceprints of this recording (see write_voiceprints) with $LIBRARY, and writes guesses.json
+# next to them. Nothing to match, no library or no guess leaves GUESSED empty without a word; a
+# failure warns, and the names stay blank. It never writes the library.
 typeset -A GUESSED
 match_voices() {
   setopt local_options extended_glob
-  local stage="$WORK/speakers" library=${XDG_CONFIG_HOME:-$HOME/.config}/vtt-transcribe/voices.json
-  local msgs line
-  [[ -f $stage/voiceprints.json && -e $library ]] || return 0
+  local stage="$WORK/speakers" msgs line
+  [[ -f $stage/voiceprints.json && -e $LIBRARY ]] || return 0
   # voices.py says 1 problem per line, which become warnings.
-  if ! msgs=$("$PY" -P "$LIB/voices.py" match "$stage/voiceprints.json" "$library" "$stage/guesses.json" 2>&1); then
+  if ! msgs=$("$PY" -P "$LIB/voices.py" match "$stage/voiceprints.json" "$LIBRARY" "$stage/guesses.json" 2>&1); then
     for line in ${(f)msgs}; do warn "voices: $line"; done
     rm -f "$stage/guesses.json"
     return 0
@@ -758,13 +782,28 @@ vtt_of_file() {
   if [[ $REPLY != *.vtt ]]; then REPLY=./${REPLY:t}.vtt; fi
 }
 
+# Teaches the voice library $LIBRARY the speakers of directory $1 as merge_speakers resolved them
+# in $WORK/states, also on a merge that exits 1 (see lib/voices.py learn). It prints what was
+# learned. Without voiceprints.json, as from an older extract, there is nothing to learn. It
+# never fails the merge: a problem, such as no WhisperX to run it, is a warning.
+learn_voices() {
+  local line
+  [[ -f $1/voiceprints.json ]] || return 0
+  if [[ -z $PY ]] && ! find_py; then warn "voices: nothing learned, as learning needs WhisperX's Python: $REPLY"; return 0; fi
+  [[ -f $LIB/voices.py ]] || { warn "voices: nothing learned: $LIB/voices.py not found"; return 0; }
+  # The report goes to stdout as it is; voices.py's warnings, 1 per line, become ours.
+  "$PY" -P "$LIB/voices.py" learn "$1/voiceprints.json" "$1/guesses.json" "$WORK/states" "$LIBRARY" \
+    2> "$WORK/learn.err" || true
+  for line in ${(f)"$(<$WORK/learn.err)"}; do warn "voices: $line"; done
+}
+
 # Writes the VTT again with the names in speakers.txt on the labels. It starts from the
 # copy --speakers extract keeps, so a name can be corrected and merged again. An unknown
 # name leaves its label in the VTT and counts as done. "=N" is the name of speaker N, and
 # "=N?" is that name with a ? when it is a real one.
 merge_speakers() {
   setopt local_options extended_glob
-  local vtt dir src line name n verb t tmp
+  local vtt dir src line name n verb t tmp state
   integer named=0 total=0 unknown=0 uncertain=0 nlabels ref_uncertain
   local -a chain counts read_unknown noname noline choice
   local -A names labeled
@@ -794,6 +833,7 @@ merge_speakers() {
   [[ -f $src ]] || die "no such file: $vtt"
 
   : > "$WORK/names"
+  : > "$WORK/states"
   integer lineno=0
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
@@ -812,9 +852,9 @@ merge_speakers() {
     names[$n]=$name
   done < "$dir/speakers.txt"
 
-  # The speakers are the labels in the VTT; a line without a label names nobody.
-  for n in $(awk '/^\[SPEAKER_[0-9]+\]: / { print substr($0, 10, index($0, "]") - 10) + 1 }' "$src"); do
-    labeled[$n]=1
+  # The speakers are the labels in the VTT, by number; a line without a label names nobody.
+  for line in $(awk '/^\[SPEAKER_[0-9]+\]: / { l = substr($0, 2, index($0, "]") - 2); print substr(l, 9) + 1 ":" l }' "$src"); do
+    labeled[${line%%:*}]=${line#*:}
   done
   total=${#labeled}
   for n in ${(kno)labeled}; do (( ${+names[$n]} )) || noline+=($n); done
@@ -834,21 +874,27 @@ merge_speakers() {
       name=$names[$t]
     done
     (( ${+labeled[$n]} )) || continue
-    if [[ -z $name ]]; then noname+=($n); continue; fi
-    # "Ann|Bob" is a choice between 2 names, not a name: it is not named yet, whatever follows it.
-    if [[ $name == *'|'* ]]; then
-      choice+=("speaker $n has $(( ${#name//[^|]/} + 1 )) candidates ($name); keep 1 name"); continue
+    if [[ -z $name ]]; then
+      state=blank; noname+=($n)
+    elif [[ $name == *'|'* ]]; then
+      # "Ann|Bob" is a choice between 2 names, not a name: it is not named yet, whatever follows it.
+      state=choice; choice+=("speaker $n has $(( ${#name//[^|]/} + 1 )) candidates ($name); keep 1 name")
+    else
+      classify_name $name
+      state=$REPLY
+      # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
+      if (( ref_uncertain )) && [[ $state == named ]]; then name+='?'; state=uncertain; fi
     fi
-    classify_name $name
-    # A =N? makes a real name uncertain; an unknown name and an uncertain one stay as they are.
-    if (( ref_uncertain )) && [[ $REPLY == named ]]; then name+='?'; REPLY=uncertain; fi
-    case $REPLY in
-      unknown) unknown+=1; read_unknown+=("speaker $n (\"$names[$n]\")"); continue ;;
-      uncertain) uncertain+=1 ;;
+    # What the voice library learns from (see learn_voices): label, state and resolved name.
+    print -r -- "$labeled[$n]"$'\t'"$state"$'\t'"$name" >> "$WORK/states"
+    case $state in
+      unknown) unknown+=1; read_unknown+=("speaker $n (\"$names[$n]\")") ;;
+      uncertain|named)
+        [[ $state == named ]] || uncertain+=1
+        named+=1
+        # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
+        print -r -- "$n"$'\t'"$name" >> "$WORK/names" ;;
     esac
-    named+=1
-    # The name travels in a file, not in awk -v or sub(): both would read & and \ as special.
-    print -r -- "$n"$'\t'"$name" >> "$WORK/names"
   done
 
   # Before the VTT is written: a real name read as unknown shows here.
@@ -874,6 +920,7 @@ merge_speakers() {
   (( uncertain )) && counts+=("$uncertain uncertain")
   (( unknown )) && counts+=("$unknown unknown")
   print -r -- "Wrote: $vtt with $named of $total speakers named${${(j:, :)counts}:+, ${(j:, :)counts}}"
+  learn_voices "$dir"
 
   if (( ${#noname} )); then
     (( ${#noname} == 1 )) && verb=has || verb=have
