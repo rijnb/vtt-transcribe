@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Compare the speaker voiceprints in WhisperX JSON files (Phase 0 of docs/voice-library-plan.md).
 
-    python tools/voice-similarity.py [--min-seconds S] [--tsv] FILE.json...
+    "$(head -n 1 "$(command -v whisperx)" | sed 's/^#!//')" tools/voice-similarity.py [--min-seconds S] [--tsv] FILE.json...
 
 Each FILE is one recording, made with:
     whisperx AUDIO --diarize --speaker_embeddings --output_format json
 
-Needs numpy: run it with WhisperX's Python (the first line of `command -v whisperx`).
+Needs numpy, so run it with WhisperX's Python, as the command above does.
 Reads only the given files and writes only to stdout. Problems go to stderr.
 """
 import argparse
@@ -14,7 +14,13 @@ import json
 import sys
 from itertools import combinations
 
-import numpy as np
+# The command that runs this tool with WhisperX's Python, which has numpy.
+RUN = '''"$(head -n 1 "$(command -v whisperx)" | sed 's/^#!//')" tools/voice-similarity.py FILE.json...'''
+
+try:
+    import numpy as np
+except ImportError:
+    sys.exit("voice-similarity: numpy is missing. Run this with WhisperX's Python: " + RUN)
 
 DIM = 256
 
@@ -24,7 +30,12 @@ def short_id(rec, label):
 
 
 def is_time(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and np.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return bool(np.isfinite(x))
+    except (TypeError, OverflowError):   # an integer too big for a float
+        return False
 
 
 def load(rec, path):
@@ -47,12 +58,12 @@ def load(rec, path):
         label, start, end = seg.get("speaker"), seg.get("start"), seg.get("end")
         if label is None or start is None or end is None:
             continue   # speech WhisperX gave no speaker or no times: normal, not counted
-        if not (isinstance(label, str) and is_time(start) and is_time(end)):
+        if not (isinstance(label, str) and is_time(start) and is_time(end) and end >= start):
             bad = True
             continue
         seconds[label] = seconds.get(label, 0.0) + end - start
     if bad:
-        print(f"voice-similarity: {path}: some segments are not speaker/start/end entries, skipped", file=sys.stderr)
+        print(f"voice-similarity: {path}: some segments are not speaker/start/end entries, or end before start, skipped", file=sys.stderr)
     speakers = []
     for label, vec in data["speaker_embeddings"].items():
         sid = short_id(rec, label)
@@ -78,7 +89,9 @@ def row(score, a, b):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Cosine similarity of the speaker voiceprints in WhisperX JSON files.")
+    ap = argparse.ArgumentParser(description="Cosine similarity of the speaker voiceprints in WhisperX JSON files.",
+                                 epilog="Run it with WhisperX's Python, which has numpy:\n  " + RUN,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", metavar="FILE.json", help="one WhisperX JSON per recording")
     ap.add_argument("--min-seconds", type=float, default=0.0, metavar="S",
                     help="leave speakers with less than S seconds of speech out of the pairs and the summary")

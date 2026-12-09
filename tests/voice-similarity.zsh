@@ -78,6 +78,11 @@ good = {"speaker": "SPEAKER_00", "start": 1, "end": 5}
 json.dump({"segments": [good, 7, {"speaker": "SPEAKER_00", "start": "a", "end": 3}, None,
                         {"speaker": "SPEAKER_00", "start": 0, "end": {}}],
            "speaker_embeddings": {"SPEAKER_00": vec(1, 0)}}, open("badseg.json", "w"))
+# A huge integer time (TypeError in numpy) and end before start (negative speech). Good segment: 4 s.
+json.dump({"segments": [good, {"speaker": "SPEAKER_00", "start": 0, "end": 10**400}],
+           "speaker_embeddings": {"SPEAKER_00": vec(1, 0)}}, open("bigint.json", "w"))
+json.dump({"segments": [good, {"speaker": "SPEAKER_00", "start": 10, "end": 2}],
+           "speaker_embeddings": {"SPEAKER_00": vec(1, 0)}}, open("backwards.json", "w"))
 json.dump({"segments": None, "speaker_embeddings": {"SPEAKER_00": vec(0, 1)}}, open("nullseg.json", "w"))
 # WhisperX leaves "speaker" out of a segment it could not assign: normal, no warning.
 json.dump({"segments": [good, {"start": 5, "end": 9}], "speaker_embeddings": {"SPEAKER_00": vec(1, 1)}},
@@ -89,6 +94,12 @@ check "NaN, Infinity and zero vectors are skipped like any unusable vector" \
 run badseg.json
 check "bad segments: no traceback, 1 warning naming the file, the good segment counts" \
   '(( rc == 0 )) && [[ $(grep -c "badseg.json: some segments" err) == 1 ]] && ! grep -q Traceback err && grep -q "^  r1:S00 *4.0 s" out'
+run bigint.json
+check "a huge integer time: no traceback, 1 warning naming the file, the good segment counts" \
+  '(( rc == 0 )) && [[ $(grep -c "bigint.json: some segments" err) == 1 ]] && ! grep -q Traceback err && grep -q "^  r1:S00 *4.0 s" out'
+run backwards.json
+check "end before start is a bad segment, not negative speech" \
+  '(( rc == 0 )) && [[ $(grep -c "backwards.json: some segments" err) == 1 ]] && ! grep -q Traceback err && grep -q "^  r1:S00 *4.0 s" out'
 run nullseg.json
 check "\"segments\": null: no traceback, 1 warning naming the file, the speaker is listed with 0 s" \
   '(( rc == 0 )) && [[ $(grep -c "nullseg.json: some segments" err) == 1 ]] && ! grep -q Traceback err && grep -q "^  r1:S00 *0.0 s" out'
@@ -101,3 +112,10 @@ run x/a.json y/a.json
 check "legend shows the path as given" 'grep -q "^  r1  x/a.json" out && grep -q "^  r2  y/a.json" out'
 run --tsv x/a.json y/a.json
 check "--tsv recording columns show the path as given" '[[ $(sed -n 2p out | cut -f7,8) == $'"'"'x/a.json\ty/a.json'"'"' ]]'
+
+# Without numpy: a 1-line hint with the command for WhisperX's Python, not a traceback. A fake numpy fails to import.
+mkdir nonumpy; print 'raise ImportError("No module named numpy")' > nonumpy/numpy.py
+PYTHONPATH=$PWD/nonumpy "$REAL_PY" $TOOL nospk.json > out 2> err; rc=$?
+check "numpy missing: exit 1, 1 line, no traceback, names WhisperX's Python" \
+  '(( rc == 1 )) && [[ $(grep -c "" err) == 1 && ! -s out ]] && ! grep -q Traceback err && grep -qF "head -n 1 \"\$(command -v whisperx)\"" err'
+check "-h shows the same command in the epilog" '"$REAL_PY" $TOOL -h | grep -qF "head -n 1 \"\$(command -v whisperx)\" | sed"'
