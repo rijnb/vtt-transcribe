@@ -34,6 +34,19 @@ for tool in say ffmpeg whisperx; do
 done
 [[ -n $HF_TOKEN ]] || { print -u2 "e2e: HF_TOKEN is not set"; exit 1; }
 
+# `say` can hang for good, for example with 2 of them at once. In the background with a limit,
+# a hang ends the run with a message: zsh runs no trap while a foreground `say` waits.
+say_limited() {
+  local pid i
+  say "$@" & pid=$!
+  for (( i = 0; i < 60; i++ )); do
+    kill -0 $pid 2>/dev/null || { wait $pid; return; }
+    sleep 1
+  done
+  kill $pid 2>/dev/null; sleep 1; kill -9 $pid 2>/dev/null
+  print -u2 "e2e: say hung for 60 s: say $*"; exit 1
+}
+
 fresh clip
 # 6 turns, 2 voices; each is converted to the same format so they can be joined.
 lines=(
@@ -48,7 +61,7 @@ voices=(Samantha Daniel)
 ffmpeg -v error -f lavfi -i anullsrc=r=16000:cl=mono -t 1 -c:a pcm_s16le gap.wav
 : > list.txt
 for (( i = 1; i <= ${#lines}; i++ )); do
-  say -v $voices[$(( (i - 1) % 2 + 1 ))] -o part$i.aiff -- $lines[i]
+  say_limited -v $voices[$(( (i - 1) % 2 + 1 ))] -o part$i.aiff -- $lines[i]
   ffmpeg -v error -i part$i.aiff -ar 16000 -ac 1 -c:a pcm_s16le part$i.wav
   print "file 'part$i.wav'\nfile 'gap.wav'" >> list.txt
 done
@@ -134,7 +147,7 @@ mkrec() {
   for (( i = 0; i < 8; i++ )); do
     if [[ $first == A ]]; then who=$(( i % 2 == 0 ? 1 : 2 )); else who=$(( i % 2 == 0 ? 2 : 1 )); fi
     if (( who == 1 )); then v=Samantha; text=$sa[ia]; ia+=1; else v=Daniel; text=$sb[ib]; ib+=1; fi
-    say -v $v -o $out-$i.aiff -- $text
+    say_limited -v $v -o $out-$i.aiff -- $text
     ffmpeg -v error -i $out-$i.aiff -ar 16000 -ac 1 -c:a pcm_s16le $out-$i.wav
     sec=$(ffprobe -v error -show_entries format=duration -of csv=p=0 $out-$i.wav)
     if (( who == 1 )); then SECS_A=$(( SECS_A + sec )); else SECS_B=$(( SECS_B + sec )); fi
