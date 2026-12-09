@@ -24,6 +24,13 @@ for bad in bogus 25:00:00 '2026-13-01' '10:61:00'; do
   go --no-diarize -d "$bad" -i a.mp3 --force
   check "-d '$bad': error" '(( rc == 1 )) && grep -q "wants \"\[YYYY-MM-DD\] HH:MM:SS\", auto, relative or none, not: $bad" err'
 done
+# Dates the calendar does not have.
+for bad in '2024-02-30 10:00:00' '2023-02-29 10:00:00' '2026-04-31 10:00:00' '2026-13-01 10:00:00' '2026-00-10 10:00:00'; do
+  go --no-diarize -d "$bad" -i a.mp3 --force
+  check "-d '$bad': error, not a day in the calendar" '(( rc == 1 )) && grep -qF -- "--date: ${bad% *} is not a day in the calendar" err'
+done
+go --no-diarize -d '2024-02-29 10:00:00' -i a.mp3 --force
+check "-d on a leap day: fine" '(( rc == 0 )) && [[ $(head -1 a.mp3.vtt) == "WEBVTT - 2024-02-29" ]]'
 go --no-diarize -d '' -i a.mp3
 check "-d with an empty value: error" '(( rc == 1 )) && grep -q "needs a value" err'
 go --no-diarize -d

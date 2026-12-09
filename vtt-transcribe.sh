@@ -23,7 +23,8 @@
 #                  time. A copy or a download without the tag has the time it was copied, so
 #                  give WHEN for one. When neither can be used, the default falls back to
 #                  relative with a warning, and an explicit auto is an error.
-#                  A date goes into the header line: "WEBVTT - YYYY-MM-DD".
+#                  A date goes into the header line: "WEBVTT - YYYY-MM-DD"; a day the
+#                  calendar does not have, such as 2024-02-30, is an error.
 #   --verbose      show WhisperX's own output instead of a progress line
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
 #                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
@@ -277,6 +278,11 @@ set_start() {   # from "[YYYY-MM-DD] HH:MM:SS"
     die "--date wants \"[YYYY-MM-DD] HH:MM:SS\", auto, relative or none, not: $1"
   START_DATE=$match[2]
   START_SECS=$(( match[3] * 3600 + match[4] * 60 + match[5] ))
+  [[ -n $START_DATE ]] || return 0
+  # mktime moves a day that does not exist, such as 2024-02-30, into the next month.
+  local secs day
+  TZ=UTC strftime -r -s secs '%Y-%m-%d' $START_DATE 2>/dev/null && TZ=UTC strftime -s day '%Y-%m-%d' $secs
+  [[ $day == $START_DATE ]] || die "--date: $START_DATE is not a day in the calendar"
 }
 # Sets REPLY to the local time FILE's recording started, "YYYY-MM-DD HH:MM:SS", or fails.
 # First the creation_time tag (UTC) of an m4a, mp4 or mov file, which a copy keeps. Else the
@@ -600,8 +606,10 @@ merge_speakers() {
   [[ -f $src ]] || die "no such file: $vtt"
 
   : > "$WORK/names"
+  integer lineno=0
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
+    (( lineno++ )) || line=${line#$'\xef\xbb\xbf'}   # a UTF-8 BOM, which some editors save
     [[ $line =~ '^[[:space:]]*($|#)' ]] && continue   # blank or comment; a # after the colon is part of a name
     [[ $line =~ '^[[:space:]]*speaker[[:space:]]+([0-9]+):[[:space:]]*(.*)$' ]] ||
       die "$dir/speakers.txt: want \"speaker N: name\", got: $line"

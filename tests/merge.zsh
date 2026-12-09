@@ -60,3 +60,12 @@ FAKE_VTT=$TESTS/fixtures/nolab.vtt $T -i a.mp3 --no-diarize -d relative </dev/nu
 $T -s merge -i a.mp3 >o10 2>e10; rc=$?; sed 's/^/  10 out| /' o10 e10
 check "no labels, no .speakers: nothing to merge, not already merged" \
   '(( rc == 0 )) && grep -qx "nothing to merge: no speaker labels in ./a.mp3.vtt" o10 && ! grep -q "already merged" o10'
+# An editor that saves speakers.txt with a UTF-8 BOM puts it before the first line.
+fresh g7bom; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+for first in '# a comment' 'speaker 1: Ann'; do
+  { printf '\xef\xbb\xbf'; print -l -- $first 'speaker 1: Ann' 'speaker 2: Bob' | awk '!seen[$0]++'; } > $S
+  for loc in C en_US.UTF-8; do
+    LC_ALL=$loc $T -s merge-keep-files -i a.mp3 >o11 2>e11; rc=$?; sed 's/^/  11 err| /' e11
+    check "BOM before \"$first\", LC_ALL=$loc: merged" '(( rc == 0 )) && grep -q "^\[Ann\]" a.mp3.vtt && grep -q "^\[Bob\]" a.mp3.vtt'
+  done
+done

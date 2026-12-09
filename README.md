@@ -57,7 +57,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 |---|---|
 | `-i FILE...`, `--input FILE...` | The files to transcribe. It takes every argument up to the next one that starts with `-`, so `-i *.mp3` works, and you can give it more than once. A file name that starts with `-` is given as `./-name`. |
 | `--no-diarize` | Skip speaker separation. No `HF_TOKEN` needed. |
-| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for when the recording started, or `relative` (or `none`) for times from 00:00. `auto` is the default. It takes the `creation_time` tag of an m4a, mp4 or mov file, read with `ffprobe`, in local time. Without the tag it takes the file's birth time, but only if that is not later than its modification time. A copy or a download without the tag has the time it was copied as its birth time, so give `-d` for one. If neither can be used, the default `auto` warns and uses `relative`, and an explicit `-d auto` is an error. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. |
+| `-d WHEN`, `--date WHEN` | Write cue times as clock times from `WHEN` instead of from 00:00. `WHEN` is `"[YYYY-MM-DD] HH:MM:SS"`, `auto` for when the recording started, or `relative` (or `none`) for times from 00:00. `auto` is the default. It takes the `creation_time` tag of an m4a, mp4 or mov file, read with `ffprobe`, in local time. Without the tag it takes the file's birth time, but only if that is not later than its modification time. A copy or a download without the tag has the time it was copied as its birth time, so give `-d` for one. If neither can be used, the default `auto` warns and uses `relative`, and an explicit `-d auto` is an error. A date also goes into the header line as `WEBVTT - YYYY-MM-DD`. A day the calendar does not have, such as `2024-02-30`, is an error. |
 | `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is reserved for a later option and is refused. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
@@ -112,7 +112,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
    speaker 2: Pieter
    ```
 
-   The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name.
+   The lines at the top are comments that extract writes. A comment is a line whose first character, after any spaces, is `#`. The merge ignores comments, and you can add your own anywhere. A `#` inside a name is part of the name, so `speaker 2: Team #2` keeps its name. The merge reads the file with Windows line ends or with a UTF-8 byte order mark, as some editors save it, too.
 
    Some names mean something special:
 
