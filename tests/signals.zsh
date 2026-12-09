@@ -33,3 +33,16 @@ for i in {1..6}; do
 done
 print "  run times: $lat"
 check "a finished run does not wait out the monitor's sleep (slow runs: $slow of 6)" '(( slow == 0 ))'
+# stdout to a reader that has gone (| head, quitting less): rc=141, and the cleanup runs as for
+# TERM: no empty .speakers directory, no work directory left. The VTT is written by then.
+fresh g3pipe; : > a.mp3
+FAKE_ARGV=$W/g3pipe.argv $T -i a.mp3 -s extract -d relative </dev/null 2>err | true; rc=$pipestatus[1]
+work=$(sed -n '/^--output_dir$/{n;p;}' $W/g3pipe.argv)
+print "  pipe: rc=$rc, .speakers: $([[ -e a.mp3.vtt.speakers ]] && echo yes || echo no), work dir ${work:t} left: $([[ -e $work ]] && echo yes || echo no)"
+check "stdout reader gone: rc=141, VTT written, no .speakers dir, work dir removed" '(( rc == 141 )) && [[ -f a.mp3.vtt && ! -e a.mp3.vtt.speakers && -n $work && ! -e $work ]]'
+# A merge with stdout gone (the PIPE trap runs inside a function): rc=141 at once, not a loop;
+# the VTT has the names, and the .speakers directory stays for the next merge.
+fresh g3pipem; : > a.mp3; $T -i a.mp3 -s extract -d relative </dev/null >/dev/null 2>&1
+print -l 'speaker 1: Ann' 'speaker 2: Bob' > a.mp3.vtt.speakers/speakers.txt
+perl -e 'alarm 10; exec @ARGV' $T -i a.mp3 -s merge 2>err | true; rc=$pipestatus[1]
+check "merge, stdout reader gone: rc=141, names in the VTT, .speakers kept" '(( rc == 141 )) && grep -q "^\[Ann\]" a.mp3.vtt && [[ -f a.mp3.vtt.speakers/speakers.txt ]]'

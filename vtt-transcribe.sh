@@ -387,7 +387,7 @@ DIR="./$RESULT.speakers"
 CLAIMED=0    # 1 while this run owns $DIR and has not filled it yet
 cleanup() {
   setopt local_options no_err_return
-  trap '' INT TERM   # a second Ctrl-C must not cut the cleanup short
+  trap '' INT TERM PIPE   # a second Ctrl-C, or a reader that has gone, must not cut it short
   # Waiting makes sure neither writes anything after the script has exited.
   if [[ -n $JOB ]]; then kill $JOB 2>/dev/null; wait $JOB 2>/dev/null; fi
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null; wait $MONITOR 2>/dev/null; fi
@@ -402,6 +402,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# stdout to a reader that has gone, such as | head. Ignored first: on exit zsh writes stdout
+# again, and from a function another SIGPIPE would run this trap again, without end.
+trap 'trap "" PIPE; exit 141' PIPE
 
 # Options are checked once above; then each file gets its own run, so one failure
 # does not stop the rest.
