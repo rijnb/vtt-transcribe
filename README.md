@@ -92,7 +92,7 @@ With more than 1 file, the script does each file in turn and prints `[2/5] file.
 
 The script does not overwrite earlier results. If `./meeting.mp3.vtt` or `./meeting.mp3.vtt.speakers/` exists, it stops at once, before it checks the tools and the token. With more than 1 file, it checks every file first and transcribes none if 1 of them has an earlier result. The VTT may hold names, and an old `.speakers` directory would put its names on the new labels. A `.speakers` directory may also hold names you typed and did not merge yet, so for one the script says to merge it first with `-s merge -i FILE`. Give `--force` to overwrite the VTT and remove the directory. The directory stays as long as the old VTT does: the script removes it once it wrote the new VTT. If the run fails or is stopped before that, both are left as they were.
 
-Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143. After a `kill -9`, which no script can catch, WhisperX notices within a second that the script has gone and ends too, even while it still loads its models. With more than 1 file, a `kill -9` of the script that started the batch also ends the run of the current file within a second, and the next files do not start.
+Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the same and exits 143. A run that is waiting for the GPU stops the same way, and its WhisperX never starts. After a `kill -9`, which no script can catch, WhisperX notices within a second that the script has gone and ends too, even while it still loads its models. With more than 1 file, a `kill -9` of the script that started the batch also ends the run of the current file within a second, and the next files do not start.
 
 ### Name the speakers
 
@@ -259,7 +259,7 @@ The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_form
 
 On a terminal, the script shows each step on its own line and redraws the lines every second. A done step shows its time. The current step shows its percentage, an estimate of the time left, and the time so far. The steps are loading models, transcribing, aligning words, and, with speaker separation, 2 steps that identify the speakers. When standard error is not a terminal, the script prints 1 line as each step starts.
 
-If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory, named `vtt-transcribe.XXXXXX`, in `$TMPDIR` (`/tmp` if that is not set). The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept.
+If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory, named `vtt-transcribe.XXXXXX`, in `$TMPDIR` (`/tmp` if that is not set). The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept. The GPU lock, `vtt-transcribe-gpu.lock` in `$TMPDIR`, stays there after a run. It is empty, and you can delete it when no run is going.
 
 Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
 
