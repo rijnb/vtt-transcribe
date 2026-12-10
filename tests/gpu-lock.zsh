@@ -29,6 +29,16 @@ check "GPU: both VTTs are written" '[[ -s $W/gla-a/a.mp3.vtt && -s $W/gla-b/b.mp
 both glg --gpu
 check "--gpu: the second run waits, too" '(( rca == 0 && rcb == 0 && took >= 4 )) && grep -q waiting $W/glg-b/err'
 
+# The lock does not depend on $TMPDIR, which a run may have changed or not have at all.
+rm -f $FAKE_DEVLOG
+fresh glt-a; : > a.mp3; fresh glt-b; : > b.mp3; mkdir -p $W/tmp2
+t0=$EPOCHREALTIME
+(cd $W/glt-a && FAKE_MODE=slow FAKE_SLEEP=2 $T -i a.mp3 --no-diarize </dev/null >out 2>err) & A=$!
+sleep 0.5
+(cd $W/glt-b && TMPDIR=$W/tmp2 FAKE_MODE=slow FAKE_SLEEP=2 $T -i b.mp3 --no-diarize </dev/null >out 2>err) & B=$!
+wait $A; rca=$?; wait $B; rcb=$?; took=$(( EPOCHREALTIME - t0 ))
+check "another TMPDIR: the second run still waits" '(( rca == 0 && rcb == 0 && took >= 4 )) && grep -q waiting $W/glt-b/err'
+
 both glc --cpu
 check "--cpu: the runs do not wait for each other" '(( rca == 0 && rcb == 0 && took < 3.5 )) && ! grep -q waiting $W/glc-b/err'
 
@@ -41,5 +51,5 @@ sleep 0.5
 sleep 1.5
 t0=$EPOCHREALTIME; kill -TERM $B; wait $B; rcb=$?; took=$(( EPOCHREALTIME - t0 ))
 printf '  waiting run: rc=%d after %.1fs, WhisperX runs started: %s\n' $rcb $took $(started)
-check "TERM while waiting: rc=143 within 1.5s, its WhisperX never started" '(( rcb == 143 && took < 1.5 )) && [[ $(started) == 1 ]]'
+check "TERM while waiting: rc=143 within 1.5s, its WhisperX never started" '(( rcb == 143 && took < 1.5 )) && [[ $(started) == 1 ]] && grep -q waiting $W/gls-b/err'
 kill $A 2>/dev/null; wait $A; true

@@ -97,10 +97,9 @@
 #                                       name that starts with = and is not =N or =N? (such
 #                                       as =Ann or =1x) is an error
 #                              (empty)  not named yet: merge exits 1 and keeps the directory
-#                            Needs ffmpeg and speaker separation. Without -s,
-#                            --no-diarize transcribes as -s none does, as there are no
-#                            speakers to name.
-#                  none      transcribe only: write the VTT and no .speakers directory
+#                            Needs ffmpeg and speaker separation.
+#                  none      transcribe only: write the VTT and no .speakers directory. Also
+#                            the default with --no-diarize, as there are no speakers to name.
 #                  merge     no transcription: write the VTT again from original.vtt, with
 #                            the names in speakers.txt on the labels. FILE is the audio
 #                            file, which may be gone by now, the .vtt itself, or its
@@ -158,9 +157,9 @@
 #                            voiceprints.json and no guesses.json, so no later merge can learn
 #                            the recording, and merge leaves the library alone, so it needs no
 #                            WhisperX
-#                  With -s none, learn and off change nothing. The other modes are commands of
-#                  their own, which take no -i, -s, --set-date or transcription options and
-#                  need WhisperX's Python, as learning does:
+#                  Without an extract, learn and off change nothing. The other modes are
+#                  commands of their own, which take no -i, -s, --set-date or transcription
+#                  options and need WhisperX's Python, as learning does:
 #                  list      each person, by name, with the number of voiceprints and the
 #                            date the newest was added: "Ann: 2 voiceprints, newest added
 #                            2026-12-08"
@@ -261,6 +260,7 @@ warn() { print -ru2 -- "${SCRIPT:t}: $*"; }
 die() { warn "$@"; exit 1; }
 
 zmodload zsh/datetime   # strftime
+zmodload zsh/system     # zsystem flock, for the GPU lock
 
 # Sets PY to WhisperX's Python, which runs lib/, or returns 1 with the reason in REPLY.
 find_py() {
@@ -333,25 +333,18 @@ if (( $# == 0 )) || (( ${argv[(I)(-h|--help)]} )); then
   exit 0
 fi
 
-# MODE is what the run does: transcribe, or with --speakers extract, merge or merge-keep, or
-# with --set-date set-date. Without --speakers a transcription is an extract, unless
-# --no-diarize leaves no speakers to name; that is decided once the options are read.
+# SPEAKERS is the --speakers value as given, empty without it. MODE is what the run does:
+# transcribe, extract, merge, merge-keep or set-date; it follows from SPEAKERS and --set-date
+# once all the options are read (see "The mode" below).
+SPEAKERS=""
 MODE=transcribe
-SPEAKERS_GIVEN=0
 transcribes() { [[ $MODE == (transcribe|extract) ]]; }
-set_mode() {
-  local new
+set_speakers() {
   [[ $MODE != set-date ]] || die "--speakers and --set-date exclude each other"
-  case $1 in
-    extract|merge) new=$1 ;;
-    none) new=transcribe ;;
-    merge-keep-files) new=merge-keep ;;
-    *) die "--speakers wants extract, none, merge or merge-keep-files, not: $1" ;;
-  esac
-  (( ! SPEAKERS_GIVEN )) || [[ $MODE == $new ]] ||
-    die "--speakers wants 1 mode, not both ${${MODE/merge-keep/merge-keep-files}/transcribe/none} and $1"
-  MODE=$new
-  SPEAKERS_GIVEN=1
+  [[ $1 == (extract|none|merge|merge-keep-files) ]] ||
+    die "--speakers wants extract, none, merge or merge-keep-files, not: $1"
+  [[ -z $SPEAKERS || $SPEAKERS == $1 ]] || die "--speakers wants 1 mode, not both $SPEAKERS and $1"
+  SPEAKERS=$1
 }
 
 # WhisperX's argparse takes --name=value and any unique prefix of a name, and a short
@@ -433,7 +426,7 @@ while (( $# )); do
   case $1 in
     -s|--speakers)
       (( $# > 1 )) || die "$1 needs a value"
-      set_mode "$2"
+      set_speakers "$2"
       OPTS+=("$2"); shift ;;
     -v|--voices)
       (( $# > 1 )) || die "$1 needs a value"
@@ -454,7 +447,7 @@ while (( $# )); do
     --set-date)
       (( $# > 1 )) && [[ -n $2 ]] || die "$1 needs a value"
       [[ $MODE != set-date ]] || die "--set-date is given twice"
-      (( ! SPEAKERS_GIVEN )) || die "--speakers and --set-date exclude each other"
+      [[ -z $SPEAKERS ]] || die "--speakers and --set-date exclude each other"
       MODE=set-date
       SET_WHEN=$2
       OPTS+=("$2"); shift ;;
@@ -501,7 +494,7 @@ manage_voices() {
   local line
   local -a extra=($TRANSCRIBE_OPTS)
   [[ $MODE != set-date ]] || extra=(--set-date $extra)
-  (( ! SPEAKERS_GIVEN )) || extra=(--speakers $extra)
+  [[ -z $SPEAKERS ]] || extra=(--speakers $extra)
   (( ! ${#FILES} )) || extra=(-i $extra)
   (( ! ${#extra} )) || die "--voices $VOICES works on the voice library alone, so it takes no: ${extra[*]}"
   [[ $VOICES != rename ]] || check_new_name "$VOICE_ARGS[2]"
@@ -518,10 +511,17 @@ if [[ $VOICES == (list|rename|forget|trim) ]]; then
 fi
 
 (( ${#FILES} )) || die "no input files; give them with -i FILE... (try --help)"
-if (( ! SPEAKERS_GIVEN && DIARIZE )) && [[ $MODE == transcribe ]]; then MODE=extract; fi
+# The mode. Without --speakers a transcription is an extract, unless --no-diarize leaves no
+# speakers to name.
+[[ $SPEAKERS != extract ]] || (( DIARIZE )) || die "--speakers extract needs speaker separation, not --no-diarize"
+case $SPEAKERS in
+  "") [[ $MODE == set-date ]] || (( ! DIARIZE )) || MODE=extract ;;
+  none) ;;
+  merge-keep-files) MODE=merge-keep ;;
+  *) MODE=$SPEAKERS ;;
+esac
 FILE=$FILES[1]
 RESULT="${FILE:t}.vtt"
-[[ $MODE == extract && $DIARIZE == 0 ]] && die "--speakers extract needs speaker separation, not --no-diarize"
 if ! transcribes && (( ${#TRANSCRIBE_OPTS} )); then
   what=merge; [[ $MODE == set-date ]] && what="--set-date run"
   die "a $what does not transcribe, so it takes no: ${TRANSCRIBE_OPTS[*]}"
@@ -630,7 +630,7 @@ if transcribes; then
     if [[ ! -f $LIB/$lf ]]; then missing+=("$(lib_missing $lf)"); break; fi
   done
   alt=--no-diarize   # the way out without a token, but -s extract refuses it
-  (( ! SPEAKERS_GIVEN )) || [[ $MODE != extract ]] || alt=""
+  [[ $SPEAKERS != extract ]] || alt=""
   # WhisperX reads the token from the environment; keeping it off argv hides it from `ps`.
   if (( DIARIZE )) && [[ -z ${HF_TOKEN:-} ]]; then
     accept=""
@@ -726,13 +726,9 @@ next_steps() {
     print -r -- "Listen to the clips and type each speaker's name after its colon in each speakers.txt:"
     for f; do print -r -- "  ./${f:t}.vtt.speakers/speakers.txt"; done
   fi
-  print -rl -- "Then put the names in the VTT with:" "  ${SCRIPT:t} -s merge -i ${(j: :)${(q+)@}}"
-  if (( $# == 1 )); then
-    print -r -- "When every speaker has a name, that deletes ./${1:t}.vtt.speakers/, speakers.txt included. To keep it, use -s merge-keep-files."
-  else
-    print -r -- "Each .speakers directory whose speakers all have a name is then deleted, speakers.txt included. To keep them, use -s merge-keep-files."
-  fi
-  (( SPEAKERS_GIVEN )) || print -r -- "To transcribe without clips, use -s none."
+  print -rl -- "Then put the names in the VTT with:" "  ${SCRIPT:t} -s merge -i ${(j: :)${(q+)@}}" \
+    "The merge deletes a .speakers directory once all its speakers have a name, speakers.txt included. To keep it, use -s merge-keep-files."
+  [[ -n $SPEAKERS ]] || print -r -- "To transcribe without clips, use -s none."
 }
 
 # Options are checked once above; then each file gets its own run, so one failure
@@ -758,7 +754,7 @@ if (( ${#FILES} > 1 )); then
     wait $JOB || rc=$?
     JOB=""
     (( rc == 0 )) || FAILED+=("$f")
-    (( rc != 0 )) || [[ $MODE != extract || ! -f ./${f:t}.vtt.speakers/speakers.txt ]] || EXTRACTED+=("$f")
+    if (( rc == 0 )) && [[ $MODE == extract && -f ./${f:t}.vtt.speakers/speakers.txt ]]; then EXTRACTED+=("$f"); fi
   done
   (( ! ${#EXTRACTED} )) || next_steps "${EXTRACTED[@]}"
   (( ! ${#FAILED} )) || die "${#FAILED} of ${#FILES} files failed: ${(j:, :)FAILED}"
@@ -1168,7 +1164,10 @@ fi
 # --force the earlier directory stays until the new VTT is written, and is claimed then. Mode
 # 700, whatever the umask: it holds voiceprints and clips of people's voices.
 if [[ $MODE == extract ]] && (( ! FORCE )); then
-  mkdir -m 700 "$DIR" 2>/dev/null || die "$DIR exists; another run of ${FILE} may be busy with it"
+  if ! mkdir -m 700 "$DIR" 2>/dev/null; then
+    [[ ! -e $DIR ]] || die "$DIR exists; another run of ${FILE} may be busy with it"
+    die "cannot make $DIR"
+  fi
   CLAIMED=1
 fi
 
@@ -1297,15 +1296,18 @@ fi
 # One WhisperX on the GPU at a time, across runs: two at once can hang the Apple GPU's driver,
 # and macOS then kills WindowServer, which ends the login session. The lock belongs to this
 # process, not to WhisperX, and goes when it unlocks or exits; WhisperX ends by itself within
-# a second of a kill -9 of this run.
+# a second of a kill -9 of this run. The lock file is in the user's temporary directory as macOS
+# assigns it, not in $TMPDIR, which a shell may have changed or not set; the tests give their
+# own in VTT_GPU_LOCK, an internal variable. Without --cpu the device may still turn out to be
+# the CPU, on a Mac without a GPU, and such runs wait for each other too.
 GPU_FD=""
 if [[ $DEVICE != cpu ]]; then
-  zmodload zsh/system
-  GPU_LOCK="${${TMPDIR:-/tmp}%/}/vtt-transcribe-gpu.lock"
+  GPU_LOCK=${VTT_GPU_LOCK:-$(getconf DARWIN_USER_TEMP_DIR)vtt-transcribe-gpu.lock}
   : >> "$GPU_LOCK" || die "cannot write the GPU lock $GPU_LOCK"
   if ! zsystem flock -t 0 -f GPU_FD "$GPU_LOCK" 2>/dev/null; then
     warn "waiting for another transcription to finish with the GPU"
-    # wait, unlike sleep, returns as soon as a signal comes in.
+    # Polled, not a blocking flock: the trap of a Ctrl-C or kill runs only between commands,
+    # and wait, unlike sleep, returns as soon as a signal comes in.
     until zsystem flock -t 0 -f GPU_FD "$GPU_LOCK" 2>/dev/null; do sleep 1 & wait $! || true; done
   fi
 fi
@@ -1376,7 +1378,8 @@ if [[ $MODE == extract ]]; then
       die "could not move the clips into $DIR"
     CLAIMED=0
     print -r -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/"
-    # A batch says what to do next once, for all its files, at the end.
+    # A batch says what to do next once, for all its files, at the end; the run of 1 file of a
+    # batch knows it is one by VTT_DRIVER_PID, which the batch gives it for the kill -9 watcher.
     [[ -n $VTT_DRIVER_PID ]] || next_steps "$FILE"
   else
     rmdir "$DIR"

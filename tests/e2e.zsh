@@ -6,8 +6,8 @@
 #   zsh -f tests/e2e.zsh
 #
 # It makes a 2-voice clip with `say` in a temporary directory (no audio is committed), then
-# runs the script on it: 3 short runs with --model tiny (the default device, --cpu, and
-# --no-diarize with an explicit date), and 1 run with the default model, large-v3:
+# runs the script on it: 3 short runs with --model tiny and no clips (-s none on the default
+# device, -s none --cpu, and --no-diarize with an explicit date), and 1 run with the default model, large-v3:
 # --speakers extract (which must also write voiceprints.json), names typed in, then --speakers merge. It prints the device and the time
 # of each run.
 #
@@ -82,12 +82,12 @@ run() {
 }
 labels() { grep -o '^\[SPEAKER_[0-9]*\]' meeting.mp3.vtt | sort -u | wc -l | tr -d ' '; }
 
-run tiny --model tiny -d relative
+run tiny --model tiny -s none -d relative
 check "tiny, default device: a VTT with speaker labels (labels: $(labels))" \
   '(( rc == 0 )) && [[ $(head -1 meeting.mp3.vtt) == WEBVTT ]] && (( $(labels) >= 1 )) && [[ -n $DEVICE ]]'
 check "tiny, default device: the transcript has words from the clip" 'grep -qi "budget\|schedule\|release" meeting.mp3.vtt'
 
-run tiny-cpu --model tiny --cpu -d relative
+run tiny-cpu --model tiny -s none --cpu -d relative
 check "tiny --cpu: ran on the CPU" '(( rc == 0 )) && [[ $DEVICE == CPU ]] && [[ -s meeting.mp3.vtt ]]'
 
 run tiny-nodiarize --model tiny --no-diarize -d '2026-01-02 10:00:00'

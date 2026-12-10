@@ -51,10 +51,12 @@ done
 # The voice library is read from here, never from the real one under $HOME.
 export XDG_CONFIG_HOME=$W/config
 
+unset VTT_GPU_LOCK   # internal; e2e takes the real GPU lock, the stub tests a lock of their own
 if [[ -z $VTT_TEST_REAL ]]; then
   mkdir $W/zdot   # an empty ZDOTDIR, so the user's zsh startup files stay out of it
   export ZDOTDIR=$W/zdot PATH=$STUBS/default:/usr/bin:/bin HF_TOKEN=x
   unset VTT_TRANSCRIBE_PY HF_HUB_OFFLINE PYTHONPATH
+  export VTT_GPU_LOCK=$W/gpu.lock   # the stubs never touch the GPU: keep off the real lock
   unset ${(M)${(k)parameters}:#FAKE_*} 2>/dev/null
 fi
 

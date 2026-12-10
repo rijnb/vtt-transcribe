@@ -10,7 +10,7 @@ go -s extract -i a.mp3
 check "-s extract: VTT, clips and speakers.txt" '(( rc == 0 )) && [[ -f "a.mp3.vtt.speakers/speaker 1, clip 1.mp3" && -f a.mp3.vtt.speakers/speakers.txt && -f a.mp3.vtt.speakers/original.vtt ]]'
 check "-s extract: the next command is printed in the new form" 'grep -q "^  ${T:t} -s merge -i a.mp3" out'
 check "-s extract: it says the merge deletes the directory, speakers.txt included, not just the clips" \
-  'grep -q "deletes ./a.mp3.vtt.speakers/, speakers.txt included" out && grep -q "merge-keep-files" out && ! grep -qi "delete the clips" out'
+  'grep -q "deletes a .speakers directory once all its speakers have a name, speakers.txt included" out && grep -q "merge-keep-files" out && ! grep -qi "delete the clips" out'
 print -l 'speaker 1: Ann' 'speaker 2: Bob' > a.mp3.vtt.speakers/speakers.txt
 go -s merge -i a.mp3
 check "-s merge: names merged, directory deleted" '(( rc == 0 )) && grep -q "^\[Ann\]" a.mp3.vtt && [[ ! -e a.mp3.vtt.speakers ]]'
@@ -62,8 +62,8 @@ go -s bogus -i a.mp3
 check "-s with an unknown mode lists none" '(( rc == 1 )) && grep -q "wants extract, none, merge or merge-keep-files, not: bogus" err'
 go -s none --set-date relative -i a.mp3
 check "-s none and --set-date: error" '(( rc == 1 )) && grep -q "exclude each other" err'
-rm -rf -- a.mp3.vtt*(N); go -i a.mp3 -d relative; go --set-date relative -i a.mp3
-check "--set-date without -s is not an extract" '(( rc == 0 ))'
+rm -rf -- a.mp3.vtt*(N); go -s none -i a.mp3 -d relative; go --set-date relative -i a.mp3
+check "--set-date without -s: moves the cues, makes no .speakers directory" '(( rc == 0 )) && grep -q "^00:00:00.000 -->" a.mp3.vtt && [[ ! -e a.mp3.vtt.speakers ]]'
 go --voices list -s none
 check "--voices list refuses -s none" '(( rc == 1 )) && grep -q "takes no: --speakers" err'
 

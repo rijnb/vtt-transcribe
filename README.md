@@ -67,7 +67,7 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. Only one run at a time uses the GPU: a second run says it is waiting and starts when the first is done, as two at once can hang the Apple GPU and log you out. With `--cpu`, runs don't wait. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
 | `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract`, the default when transcribing, also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and, unless `--voices off`, `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation, so without `-s`, `--no-diarize` transcribes as `none` does. `none` only transcribes: it writes the VTT and no `.speakers` directory. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, teaches the [voice library](#the-voice-library) the named voices, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
-| `-v MODE`, `--voices MODE` | What to do with the [voice library](#the-voice-library). `learn`, the default, lets extract fill in the names it recognizes and lets merge learn the names you typed. `off` does neither: extract leaves every name blank and writes no `voiceprints.json` and no `guesses.json`, so no later merge can learn that recording, and merge leaves the library alone. With `-s none`, `learn` and `off` change nothing. `list`, `rename OLD NEW`, `forget REGEX` and `trim` are commands of their own, see [Managing the voice library](#managing-the-voice-library). |
+| `-v MODE`, `--voices MODE` | What to do with the [voice library](#the-voice-library). `learn`, the default, lets extract fill in the names it recognizes and lets merge learn the names you typed. `off` does neither: extract leaves every name blank and writes no `voiceprints.json` and no `guesses.json`, so no later merge can learn that recording, and merge leaves the library alone. Without an extract, `learn` and `off` change nothing. `list`, `rename OLD NEW`, `forget REGEX` and `trim` are commands of their own, see [Managing the voice library](#managing-the-voice-library). |
 | `-h`, `--help` | Show the help. |
 
 Everything else goes to WhisperX. An option you give to WhisperX takes the next argument as its value, except `--no_align`, `--return_char_alignments`, `--speaker_embeddings`, and `--suppress_numerals`, which take none. That is how the script tells a value from a stray file name.
@@ -102,7 +102,7 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
 ### Name the speakers
 
-1. Transcribe. Without `-s none`, that extracts clips:
+1. Transcribe, which also cuts the clips:
 
    ```sh
    vtt-transcribe.sh -i meeting.mp3
@@ -265,9 +265,9 @@ The script sets the output itself, so `-o`, `--output_dir`, `-f`, `--output_form
 
 On a terminal, the script shows each step on its own line and redraws the lines every second. A done step shows its time. The current step shows its percentage, an estimate of the time left, and the time so far. The steps are loading models, transcribing, aligning words, and, with speaker separation, 2 steps that identify the speakers. When standard error is not a terminal, the script prints 1 line as each step starts.
 
-If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory, named `vtt-transcribe.XXXXXX`, in `$TMPDIR` (`/tmp` if that is not set). The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept. The GPU lock, `vtt-transcribe-gpu.lock` in `$TMPDIR`, stays there after a run. It is empty, and you can delete it when no run is going.
+If WhisperX fails, the script prints the last 30 lines of its log and keeps the full log in a temporary directory, named `vtt-transcribe.XXXXXX`, in `$TMPDIR` (`/tmp` if that is not set). The error message gives the path of that log. With `--verbose` the WhisperX output goes straight to the terminal and no log is kept. The GPU lock, `vtt-transcribe-gpu.lock` in your temporary directory (`getconf DARWIN_USER_TEMP_DIR`, normally the same as `$TMPDIR`), stays there after a run. It is empty, and you can delete it when no run is going.
 
-Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. If it cannot write the VTT, for example because the current directory is read-only, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
+Once WhisperX has written the transcript, a later failure does not lose it. The script writes `./<FILE name>.vtt` first and cuts the clips after that. An extract stops before it transcribes if it cannot make the `.speakers` directory, for example because the current directory is read-only. If it cannot write the VTT, or Ctrl-C or a `kill` stops it first, it keeps the temporary directory and prints the path of the transcript in it.
 
 ## Tests
 
