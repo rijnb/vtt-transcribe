@@ -45,6 +45,7 @@
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
 #                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
 #                  otherwise the CPU; --gpu without a GPU is an error. They exclude each other.
+#                  Only one run at a time uses the GPU; another waits until it is done.
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
 #                  but only once the new VTT is written; without it the script stops
 #                  before transcribing if either exists
@@ -1262,6 +1263,22 @@ if [[ -n $VTT_DRIVER_PID ]]; then
   WATCHER=$!
 fi
 
+# One WhisperX on the GPU at a time, across runs: two at once can hang the Apple GPU's driver,
+# and macOS then kills WindowServer, which ends the login session. The lock belongs to this
+# process, not to WhisperX, and goes when it unlocks or exits; WhisperX ends by itself within
+# a second of a kill -9 of this run.
+GPU_FD=""
+if [[ $DEVICE != cpu ]]; then
+  zmodload zsh/system
+  GPU_LOCK="${${TMPDIR:-/tmp}%/}/vtt-transcribe-gpu.lock"
+  : >> "$GPU_LOCK" || die "cannot write the GPU lock $GPU_LOCK"
+  if ! zsystem flock -t 0 -f GPU_FD "$GPU_LOCK" 2>/dev/null; then
+    warn "waiting for another transcription to finish with the GPU"
+    # wait, unlike sleep, returns as soon as a signal comes in.
+    until zsystem flock -t 0 -f GPU_FD "$GPU_LOCK" 2>/dev/null; do sleep 1 & wait $! || true; done
+  fi
+fi
+
 # WhisperX runs in the background and the script waits for it: zsh runs a trap only
 # once the foreground command has ended, but at once during wait. On Ctrl-C or kill
 # the cleanup then stops WhisperX.
@@ -1277,6 +1294,7 @@ JOB=$!
 integer rc=0
 wait $JOB || rc=$?
 JOB=""
+if [[ -n $GPU_FD ]]; then zsystem flock -u $GPU_FD; GPU_FD=""; fi
 if (( rc )); then
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""; fi
   # Exit 43 of the wrapper: --gpu without a GPU. A usage error, so no log and no tail.
