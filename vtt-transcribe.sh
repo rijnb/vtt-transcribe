@@ -721,14 +721,14 @@ trap 'trap "" PIPE; exit 141' PIPE
 next_steps() {
   local f
   if (( $# == 1 )); then
-    print -r -- "Listen to the clips and type each speaker's name after its colon in ./${1:t}.vtt.speakers/speakers.txt."
+    print -r -- "Listen to the audio clips and enter the speaker's name in ./${1:t}.vtt.speakers/speakers.txt."
   else
-    print -r -- "Listen to the clips and type each speaker's name after its colon in each speakers.txt:"
+    print -r -- "Listen to the audio clips and enter the speaker's name in each speakers.txt:"
     for f; do print -r -- "  ./${f:t}.vtt.speakers/speakers.txt"; done
   fi
   print -rl -- "Then put the names in the VTT with:" "  ${SCRIPT:t} -s merge -i ${(j: :)${(q+)@}}" \
-    "The merge deletes a .speakers directory once all its speakers have a name, speakers.txt included. To keep it, use -s merge-keep-files."
-  [[ -n $SPEAKERS ]] || print -r -- "To transcribe without clips, use -s none."
+    "Merge deletes the .speakers directory once all speakers are named. To keep it, use -s merge-keep-files."
+  [[ -n $SPEAKERS ]] || print -r -- "(To transcribe without recognizing speakers, use -s none.)"
 }
 
 # Options are checked once above; then each file gets its own run, so one failure
