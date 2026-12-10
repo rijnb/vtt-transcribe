@@ -51,6 +51,8 @@ check "the header explains the guess marker" \
   'grep -qF "# A name with (guess 0.84) was filled in from earlier recordings, with its similarity score;" $S && grep -qF "# listen to its clips and keep it, or type the right name over it." $S'
 check "no warning" '! grep -q "voices:" err'
 check "extract never writes the library" '[[ $(shasum -a 256 $LIBF) == $before ]]'
+check "the summary counts the voices and names the one the library recognized" \
+  'grep -qxF "Voices: 2 different, 1 recognized from the voice library and filled in (Ann), 1 to name." out'
 
 # The score is rounded to 2 decimals, not cut.
 fresh p1r; print -r -- x > a.mp3; mklib 0.846
@@ -109,18 +111,28 @@ check "no library: blank names, no guesses.json, no warning" \
   '(( rc == 0 )) && grep -qx "speaker 1: " $S && grep -qx "speaker 2: " $S && [[ ! -e $D/guesses.json ]] && ! grep -qi "voice\|library\|guess" err'
 check "no library: the header says nothing of guesses, the library is not made" \
   'speakers_file_ok $S 2 && ! grep -qi guess $S && [[ ! -e $XDG_CONFIG_HOME ]]'
+check "no library: the summary says so" \
+  'grep -qxF "Voices: 2 different, none recognized from the voice library (no voice library yet), 2 to name." out'
 
 # A library without a match gives no guesses.json either.
 fresh n2; print -r -- x > a.mp3; mklib 0.3
 go -s extract -i a.mp3 -d relative
 check "a library with no match: blank names, no guesses.json, no guess in the header, no warning" \
   '(( rc == 0 )) && grep -qx "speaker 1: " $S && [[ ! -e $D/guesses.json ]] && ! grep -qi guess $S && ! grep -qi "voice" err'
+check "a library with no match: the summary says none was recognized" \
+  'grep -qxF "Voices: 2 different, none recognized from the voice library, 2 to name." out'
 
 # No voiceprints: nothing to match, and only the voiceprint warnings.
 fresh n3; print -r -- x > a.mp3; mklib 0.84
 FAKE_EMB=none go -s extract -i a.mp3 -d relative
 check "no voiceprints: blank names, no guesses.json, only the voiceprint warnings" \
   '(( rc == 0 )) && grep -qx "speaker 1: " $S && [[ ! -e $D/guesses.json ]] && grep -q "no voiceprints for a.mp3" err && ! grep -q "voices:" err'
+
+# --voices off: nothing is matched, and the summary says why.
+fresh o1; print -r -- x > a.mp3; mklib 0.84
+go -s extract -i a.mp3 -d relative --voices off
+check "--voices off: the summary says none was recognized because of it" \
+  '(( rc == 0 )) && grep -qxF "Voices: 2 different, none recognized from the voice library (--voices off), 2 to name." out'
 
 # A broken library: 1 warning, blank names, extract still succeeds, and the library stays as it was.
 fresh b1; print -r -- x > a.mp3; mkdir -p $XDG_CONFIG_HOME/vtt-transcribe; print -r -- '{not json' > $LIBF
@@ -171,6 +183,8 @@ check "a near tie: the header explains the hint, and the file keeps its shape" \
 check "a near tie: guesses.json has the tie and no guess, clips for every speaker" \
   '[[ $(g "d[\"guesses\"]") == "{}" && $(g "d[\"ties\"]") == "{'"'"'SPEAKER_00'"'"': [['"'"'Ann'"'"', 0.62], ['"'"'Cy'"'"', 0.58]]}" ]] && [[ -f "$D/speaker 1, clip 1.mp3" && -f "$D/speaker 2, clip 1.mp3" ]]'
 check "a near tie: no warning" '! grep -q "voices:" err'
+check "a near tie: the summary counts it apart from a recognized voice" \
+  'grep -qxF "Voices: 2 different, 1 filled in as 1 of 2 people (Ann|Cy), 1 to name." out'
 fresh t1b; print -r -- x > a.mp3; mklib 0.84
 go -s extract -i a.mp3 -d relative
 check "no tie: the header does not mention the hint, and guesses.json has no ties key" '! grep -qF "Ann|Bob" $S && [[ $(g "\"ties\" in d") == False ]]'

@@ -862,6 +862,30 @@ match_voices() {
   (( ${#GUESSED} )) || rm -f "$stage/guesses.json"
 }
 
+# Prints how many voices the extract found and how many of them the voice library recognized and
+# filled in, from GUESSED: such as "Voices: 3 different, 2 recognized from the voice library and
+# filled in (Ann, Bob), 1 to name." A near tie counts apart, as "1 of 2 people" (Cy|Di).
+voice_summary() {
+  local spk name sure=() tie=() parts=() why=""
+  for spk in $SPEAKER_NUMS; do
+    [[ -n ${GUESSED[$spk]} ]] || continue
+    name=${GUESSED[$spk]% \(guess *}
+    if [[ $name == *\|* ]]; then tie+=("$name"); else sure+=("$name"); fi
+  done
+  parts=("$NSPEAKERS different")
+  if (( ${#sure} )); then
+    parts+=("${#sure} recognized from the voice library and filled in (${(j:, :)sure})")
+  elif (( ! ${#tie} )); then
+    if [[ $VOICES == off ]]; then why=" (--voices off)"
+    elif [[ ! -e $LIBRARY ]]; then why=" (no voice library yet)"
+    fi
+    parts+=("none recognized from the voice library$why")
+  fi
+  (( ! ${#tie} )) || parts+=("${#tie} filled in as 1 of 2 people (${(j:, :)tie})")
+  (( NSPEAKERS - ${#sure} - ${#tie} == 0 )) || parts+=("$(( NSPEAKERS - ${#sure} - ${#tie} )) to name")
+  print -r -- "Voices: ${(j:, :)parts}."
+}
+
 # Writes $WORK/speakers/speakers.txt: the header and 1 line per speaker, with the guessed name
 # after the colon if there is one.
 write_speakers_txt() {
@@ -1378,6 +1402,7 @@ if [[ $MODE == extract ]]; then
       die "could not move the clips into $DIR"
     CLAIMED=0
     print -r -- "Wrote: $NCLIPS clips of $NSPEAKERS speakers to $DIR/"
+    voice_summary
     # A batch says what to do next once, for all its files, at the end; the run of 1 file of a
     # batch knows it is one by VTT_DRIVER_PID, which the batch gives it for the kill -9 watcher.
     [[ -n $VTT_DRIVER_PID ]] || next_steps "$FILE"
