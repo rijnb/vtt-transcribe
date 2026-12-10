@@ -52,7 +52,7 @@ run $T -i a.mp3 b.mp3
 check "batch: WhisperX never sees the variable" '(( rc == 0 )) && [[ $(sort -u $FAKE_ENVLOG) == "whisperx env: unset" ]]'
 check "batch: 1 access check" '[[ $(wc -l < $FAKE_HFLOG) -eq 1 ]]'
 fresh f5b; : > a.mp3
-run $T -i a.mp3
+run $T -s none -i a.mp3
 check "single: WhisperX never sees the variable" '(( rc == 0 )) && [[ $(<$FAKE_ENVLOG) == "whisperx env: unset" ]]'
 fresh f5c; : > a.mp3; : > b.mp3
 run env VTT_TRANSCRIBE_PY=/nonexistent/python $T -i a.mp3 b.mp3
@@ -65,5 +65,5 @@ check "single with a caller value: ffmpeg still required" '(( rc == 1 )) && grep
 
 # pyannote's usage reports are off for WhisperX, whatever the caller exported.
 fresh f6a; : > a.mp3
-rm -f $FAKE_ENVLOG.metrics; run env PYANNOTE_METRICS_ENABLED=true $T -i a.mp3
+rm -f $FAKE_ENVLOG.metrics; run env PYANNOTE_METRICS_ENABLED=true $T -s none -i a.mp3
 check "pyannote telemetry is off for WhisperX, even when the caller turned it on" '(( rc == 0 )) && [[ $(<$FAKE_ENVLOG.metrics) == false ]]'

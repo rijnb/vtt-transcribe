@@ -11,7 +11,7 @@ fresh g2b; : > a.mp3; rm -f $FAKE_ARGV; mkdir a.mp3.vtt.speakers; print 'speaker
 $T -i a.mp3 </dev/null >out 2>&1; rc=$?; sed 's/^/  | /' out
 check "existing .speakers refused in plain mode" '(( rc )) && [[ ! -e a.mp3.vtt ]] && ! ran'
 print 'WEBVTT\n\n00:00.000 --> 00:01.000\n[Ann]: old' > a.mp3.vtt
-$T -i a.mp3 --force </dev/null >out 2>&1; rc=$?; sed 's/^/  | /' out
+$T -s none -i a.mp3 --force </dev/null >out 2>&1; rc=$?; sed 's/^/  | /' out
 check "--force overwrites the VTT and removes .speakers" '(( ! rc )) && grep -q "hello from" a.mp3.vtt && [[ ! -e a.mp3.vtt.speakers ]]'
 mkdir a.mp3.vtt.speakers; print 'speaker 1: Old' > a.mp3.vtt.speakers/speakers.txt
 $T -i a.mp3 --force -s extract </dev/null >out 2>&1; rc=$?

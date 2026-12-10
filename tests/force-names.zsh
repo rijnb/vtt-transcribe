@@ -22,7 +22,7 @@ done
 fresh f2model; : > a.mp3
 HF_TOKEN=x $T -i a.mp3 --diarize_model 2>err; rc=$?
 check "trailing --diarize_model: clear message" '(( rc == 1 )) && grep -q "diarize_model needs a value" err'
-setup ok; $T -i a.mp3 --force >/dev/null 2>&1; rc=$?
+setup ok; $T -s none -i a.mp3 --force >/dev/null 2>&1; rc=$?
 check "success plain: VTT rewritten, old dir removed" '(( rc == 0 )) && [[ ! -e $D ]] && grep -q SPEAKER_ a.mp3.vtt && clean'
 setup okx; $T -i a.mp3 --force -s extract >/dev/null 2>&1; rc=$?
 check "success extract: new dir, no typed names, no backup" '(( rc == 0 )) && grep -qx "speaker 1: " $D/speakers.txt && ! grep -q Alice $D/speakers.txt && clean'

@@ -19,7 +19,7 @@ hub() { local d=$W/hf/hub/models--org--name; rm -rf $W/hf; mkdir -p $d/refs $d/s
   print -n abc123 > $d/refs/main; cfg $1 $d/snapshots/abc123/config.yaml; }
 refused='(( rc == 1 )) && grep -q "runs on pyannoteAI.s servers, which would upload the audio" out && [[ ! -e $FAKE_ARGV ]]'
 fine='(( rc == 0 )) && ! grep -q "runs on pyannoteAI" out && [[ -e $FAKE_ARGV ]]'
-run() { rm -f $FAKE_ARGV a.mp3.vtt; $T -i a.mp3 "$@" > out 2>&1; rc=$?; }
+run() { rm -f $FAKE_ARGV a.mp3.vtt; $T -s none -i a.mp3 "$@" > out 2>&1; rc=$?; }
 
 fresh m1; : > a.mp3; mkdir dir; cfg $SDK dir/config.yaml; cfg $SDK file.yaml
 run --diarize_model dir

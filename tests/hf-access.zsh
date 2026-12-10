@@ -4,7 +4,7 @@ source ${0:A:h}/lib.zsh
 export PATH=$STUBS/hf-code:$STUBS/default:/usr/bin:/bin FAKE_HFCODE_LOG=$W/hf-code.log
 fresh f1; : > a.mp3; mkdir localmodel
 last() { cat $FAKE_HFCODE_LOG; }
-try() { local name=$1 want=$2; shift 2; rm -f a.mp3.vtt $FAKE_HFCODE_LOG; $T -i a.mp3 "$@" > out 2>&1; rc=$?
+try() { local name=$1 want=$2; shift 2; rm -f a.mp3.vtt $FAKE_HFCODE_LOG; $T -s none -i a.mp3 "$@" > out 2>&1; rc=$?
   check "$name" "$want"; }
 try "space form, 3.1"     '(( rc == 0 )) && [[ $(last) == *diarization-3.1* ]]' --diarize_model pyannote/speaker-diarization-3.1
 try "= form"              '(( rc == 0 )) && [[ $(last) == *diarization-3.1* ]]' --diarize_model=pyannote/speaker-diarization-3.1

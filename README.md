@@ -2,7 +2,7 @@
 
 `vtt-transcribe.sh` turns an audio or video recording into a WebVTT transcript with timestamps and speaker labels. It runs [WhisperX](https://github.com/m-bain/whisperX) on macOS and shows progress lines, 1 per step. A second pass replaces the speaker labels with real names.
 
-For `meeting.mp3` it writes `./meeting.mp3.vtt` in the current directory. With `-d relative` the cue times count from 00:00:
+For `meeting.mp3` it writes `./meeting.mp3.vtt` in the current directory, and `./meeting.mp3.vtt.speakers/` with clips of each speaker for [naming the speakers](#name-the-speakers). With `-d relative` the cue times count from 00:00:
 
 ```
 WEBVTT
@@ -31,7 +31,7 @@ WEBVTT - 2026-12-08
 - macOS and zsh.
 - WhisperX on Python 3.11 or later, installed with `uv tool install --python 3.12 whisperx`. WhisperX itself installs on Python 3.10, which the script refuses: it says so and how to reinstall.
 - `HF_TOKEN` in the environment for speaker separation. Use a read token of a Hugging Face account that accepted the conditions of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), or of the model you give with `--diarize_model`. The script checks on huggingface.co that the token has access to that model before it transcribes anything, and stops if it has none. Without a connection, or with `HF_HUB_OFFLINE=1`, it warns and goes on with the models in the cache. A `--diarize_model` that is a local path needs no access check. The script refuses a model that runs on pyannoteAI's servers, because that uploads the audio, and it turns off pyannote's usage reports. With `--no-diarize` you need no token.
-- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, `-s extract` cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
+- `ffmpeg` on `PATH`, installed with `brew install ffmpeg`. WhisperX decodes audio with it, an extract cuts the clips with it, and `-d auto` reads the recording time with its `ffprobe`.
 
 If something is missing, the script prints everything that is missing, each with how to install it, and exits 1 before it transcribes. Without `uv` it tells you to install `uv` first (`brew install uv`, or see its [installation guide](https://docs.astral.sh/uv/getting-started/installation/)). A merge (`-s merge`, `-s merge-keep-files`) and `--set-date` need none of these. A merge learns voices with WhisperX's Python, and warns when it cannot, and the `--voices` commands need that Python.
 
@@ -49,7 +49,7 @@ Link the script, do not copy it. The script finds the `lib/` directory next to i
 ## Usage
 
 ```
-vtt-transcribe.sh [-s extract] [options] -i FILE... [whisperx options...]
+vtt-transcribe.sh [-s extract|none] [options] -i FILE... [whisperx options...]
 vtt-transcribe.sh -s merge|merge-keep-files -i FILE...
 vtt-transcribe.sh --set-date WHEN -i FILE...
 vtt-transcribe.sh --voices list|trim|rename OLD NEW|forget REGEX
@@ -66,8 +66,8 @@ The options and `-i FILE...` can come in any order. A FILE is any audio or video
 | `--verbose` | Show the WhisperX output instead of the progress lines. This replaces WhisperX's own `--verbose`. `-v` is short for `--voices`, not for `--verbose`. |
 | `--cpu`, `--gpu` | Force the CPU or the GPU for everything WhisperX runs: the transcription, the alignment, and the speaker separation. They exclude each other. Without either, the script uses the GPU when there is one (NVIDIA CUDA, or the Apple GPU), and the CPU otherwise. `--gpu` on a machine without a GPU is an error. Only one run at a time uses the GPU: a second run says it is waiting and starts when the first is done, as two at once can hang the Apple GPU and log you out. With `--cpu`, runs don't wait. |
 | `--force` | Overwrite `./<FILE name>.vtt` and remove `./<FILE name>.vtt.speakers/`, but only once the new VTT is written. Without it the script stops before it transcribes if either exists. |
-| `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract` also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and, unless `--voices off`, `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, teaches the [voice library](#the-voice-library) the named voices, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
-| `-v MODE`, `--voices MODE` | What to do with the [voice library](#the-voice-library). `learn`, the default, lets extract fill in the names it recognizes and lets merge learn the names you typed. `off` does neither: extract leaves every name blank and writes no `voiceprints.json` and no `guesses.json`, so no later merge can learn that recording, and merge leaves the library alone. Without `-s`, `learn` and `off` change nothing. `list`, `rename OLD NEW`, `forget REGEX` and `trim` are commands of their own, see [Managing the voice library](#managing-the-voice-library). |
+| `-s MODE`, `--speakers MODE` | Put names on the speakers, in 2 steps. `extract`, the default when transcribing, also writes `./<FILE name>.vtt.speakers/` with clips of each speaker, a `speakers.txt` to fill in, `original.vtt`, a copy of the VTT, and, unless `--voices off`, `voiceprints.json`, the speakers' voiceprints (biometric data, which stay local). It needs `ffmpeg` and speaker separation, so without `-s`, `--no-diarize` transcribes as `none` does. `none` only transcribes: it writes the VTT and no `.speakers` directory. `merge` doesn't transcribe: it writes the VTT again from `original.vtt`, with the names in `speakers.txt` on the labels, teaches the [voice library](#the-voice-library) the named voices, and then deletes the `.speakers` directory. `merge-keep-files` does the same but keeps the directory. For a merge, the FILE is the audio file, which may be gone by now, the `.vtt`, or the `.speakers` directory. |
+| `-v MODE`, `--voices MODE` | What to do with the [voice library](#the-voice-library). `learn`, the default, lets extract fill in the names it recognizes and lets merge learn the names you typed. `off` does neither: extract leaves every name blank and writes no `voiceprints.json` and no `guesses.json`, so no later merge can learn that recording, and merge leaves the library alone. With `-s none`, `learn` and `off` change nothing. `list`, `rename OLD NEW`, `forget REGEX` and `trim` are commands of their own, see [Managing the voice library](#managing-the-voice-library). |
 | `-h`, `--help` | Show the help. |
 
 Everything else goes to WhisperX. An option you give to WhisperX takes the next argument as its value, except `--no_align`, `--return_char_alignments`, `--speaker_embeddings`, and `--suppress_numerals`, which take none. That is how the script tells a value from a stray file name.
@@ -80,6 +80,12 @@ One file:
 
 ```sh
 vtt-transcribe.sh -i meeting.mp3
+```
+
+That also writes the `.speakers` directory for [naming the speakers](#name-the-speakers), and says what to do next. For the VTT alone:
+
+```sh
+vtt-transcribe.sh -s none -i meeting.mp3
 ```
 
 A directory of files, with relative cue times instead of clock times:
@@ -96,10 +102,10 @@ Ctrl-C stops WhisperX and the whole run at once and exits 130. A `kill` does the
 
 ### Name the speakers
 
-1. Transcribe with clips:
+1. Transcribe. Without `-s none`, that extracts clips:
 
    ```sh
-   vtt-transcribe.sh -s extract -i meeting.mp3
+   vtt-transcribe.sh -i meeting.mp3
    ```
 
    The script writes `./meeting.mp3.vtt.speakers/` with up to 2 clips of each speaker, such as `speaker 1, clip 1.mp3`. Each clip lasts 1 to 10 seconds. Speaker N is the label `SPEAKER_(N-1)` in the VTT. The directory also holds `original.vtt`, the VTT before any names, and `voiceprints.json`, 1 voiceprint (256 numbers) and the seconds of speech of each speaker, with the SHA-256 of the audio file. The voiceprints are biometric data about the people in the recording. They stay on your machine, in this directory, and a merge deletes them with it, unless you use `-s merge-keep-files`. Do not share or commit the file. If WhisperX gives no usable voiceprint, the script warns and the VTT, the clips and `speakers.txt` are there anyway. With `--voices off`, extract does not ask WhisperX for voiceprints and writes no `voiceprints.json`.
@@ -157,11 +163,11 @@ Each merge overwrites the VTT, so edit it by hand only once naming is done. The 
 The same steps work for a directory:
 
 ```sh
-vtt-transcribe.sh -s extract -i *.mp3
+vtt-transcribe.sh -i *.mp3
 vtt-transcribe.sh -s merge -i *.mp3.vtt
 ```
 
-The merge takes the VTTs, as the audio files may be gone by then.
+After the last file, the transcription lists every `speakers.txt` to fill in and gives 1 merge command for all the files. The merge takes the VTTs, as the audio files may be gone by then.
 
 A merge takes no transcription options, so `-d`, `--verbose`, `--cpu`, `--gpu`, `--no-diarize`, `--force`, and WhisperX options are errors there.
 

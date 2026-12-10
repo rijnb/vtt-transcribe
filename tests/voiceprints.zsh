@@ -50,7 +50,7 @@ check "a normal merge deletes the directory, voiceprints.json with it" '(( rc ==
 
 # --speaker_embeddings in other modes stays a pass-through, once, and the JSON is not asked for.
 fresh vp2; print -r -- x > a.mp3
-go -i a.mp3 --speaker_embeddings
+go -s none -i a.mp3 --speaker_embeddings
 check "plain run: --speaker_embeddings from the user is passed on, and the format stays vtt" \
   '(( rc == 0 )) && [[ $(grep -cx -- --speaker_embeddings $FAKE_ARGV) == 1 ]] && grep -qx -- vtt $FAKE_ARGV && ! grep -qx -- all $FAKE_ARGV && [[ ! -e a.mp3.vtt.speakers ]]'
 fresh vp2x; print -r -- x > a.mp3
@@ -112,7 +112,7 @@ mkdir fakeroot; cp $ROOT/vtt-transcribe.sh fakeroot/; mkdir fakeroot/lib; cp $RO
 fakeroot/vtt-transcribe.sh -s extract -i a.mp3 </dev/null >out 2>err; rc=$?
 check "extract without lib/voices.py: exit 1 before transcribing, naming the file" \
   '(( rc == 1 )) && grep -q "lib/voices.py not found" err && [[ ! -e a.mp3.vtt ]]'
-fakeroot/vtt-transcribe.sh -i a.mp3 </dev/null >out 2>err; rc=$?
+fakeroot/vtt-transcribe.sh -s none -i a.mp3 </dev/null >out 2>err; rc=$?
 check "a plain run does not need lib/voices.py" '(( rc == 0 )) && [[ -f a.mp3.vtt ]]'
 
 # The help and the README say what the file is, and that it is biometric data that stays local.

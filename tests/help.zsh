@@ -15,7 +15,7 @@ check "help lists the short and long forms" '(( ! $? ))'
 for doc in help README; do
   fresh directory$doc; : > a.mp3; : > b.mp3
   if [[ $doc == help ]]; then $T -h > ../doc.$doc; else cp $ROOT/README.md ../doc.$doc; fi
-  ex=$(grep -E -- '-s extract -i \*' ../doc.$doc); mg=$(grep -E -- '-s merge -i \*' ../doc.$doc)
+  ex=$(grep -E -- 'vtt-transcribe.sh -i \*\.mp3$' ../doc.$doc); mg=$(grep -E -- '-s merge -i \*' ../doc.$doc)
   print -r -- "  $doc: ${ex## #} / ${mg## #}"
   zsh -fc "${ex/${T:t}/$T}" </dev/null >/dev/null 2>&1
   for f in a b; do print -l "speaker 1: Ann $f" 'speaker 2: Bob' > $f.mp3.vtt.speakers/speakers.txt; done

@@ -24,8 +24,6 @@ go -s merge-keep-files -i a.mp3
 check "-s merge-keep-files again from original.vtt: renamed, directory kept" '(( rc == 0 )) && grep -q "^\[Cy\]" a.mp3.vtt && ! grep -q "^\[Ann\]" a.mp3.vtt && [[ -d a.mp3.vtt.speakers ]]'
 go -s merge -i a.mp3
 check "-s merge after keep: removes the directory" '(( rc == 0 )) && [[ ! -e a.mp3.vtt.speakers ]]'
-go -s bogus -i a.mp3
-check "-s with an unknown mode: error" '(( rc == 1 )) && grep -q "extract, merge or merge-keep-files, not: bogus" err'
 go -s extract -s merge -i a.mp3
 check "-s twice with different modes: error naming both" '(( rc == 1 )) && grep -q "1 mode, not both extract and merge" err'
 go -s merge -s merge-keep-files -i a.mp3
@@ -43,6 +41,41 @@ for opt in "-d relative" "--date none" "-d auto" "--force" "--verbose" "--no-dia
 done
 go -s merge-keep-files -d relative -i a.mp3
 check "merge-keep-files refuses -d, too" '(( rc == 1 )) && grep -q "takes no: -d" err'
+
+# extract is the default; -s none transcribes only
+fresh n2d; : > a.mp3
+go -i a.mp3
+check "no -s: extract, so VTT, clips and speakers.txt" '(( rc == 0 )) && [[ -f a.mp3.vtt && -f a.mp3.vtt.speakers/speakers.txt ]]'
+check "no -s: it says what to do next" 'grep -q "Listen to the clips" out && grep -q "^  ${T:t} -s merge -i a.mp3$" out'
+check "no -s: it says -s none skips the clips" 'grep -q "To transcribe without clips, use -s none" out'
+rm -rf -- a.mp3.vtt*(N); go -s none -i a.mp3
+check "-s none: VTT only, no .speakers directory" '(( rc == 0 )) && [[ -f a.mp3.vtt && ! -e a.mp3.vtt.speakers ]] && ! grep -q "Listen to the clips" out'
+rm -rf -- a.mp3.vtt*(N); go --speakers none -i a.mp3
+check "--speakers none, too" '(( rc == 0 )) && [[ -f a.mp3.vtt && ! -e a.mp3.vtt.speakers ]]'
+rm -rf -- a.mp3.vtt*(N); go --no-diarize -i a.mp3
+check "--no-diarize without -s: VTT only, as there are no speakers to name" '(( rc == 0 )) && [[ -f a.mp3.vtt && ! -e a.mp3.vtt.speakers ]]'
+rm -rf -- a.mp3.vtt*(N); go -s none --no-diarize -i a.mp3
+check "-s none --no-diarize: fine" '(( rc == 0 )) && [[ -f a.mp3.vtt && ! -e a.mp3.vtt.speakers ]]'
+go -s none -s extract -i a.mp3
+check "-s none and -s extract: error naming both" '(( rc == 1 )) && grep -q "1 mode, not both none and extract" err'
+go -s bogus -i a.mp3
+check "-s with an unknown mode lists none" '(( rc == 1 )) && grep -q "wants extract, none, merge or merge-keep-files, not: bogus" err'
+go -s none --set-date relative -i a.mp3
+check "-s none and --set-date: error" '(( rc == 1 )) && grep -q "exclude each other" err'
+rm -rf -- a.mp3.vtt*(N); go -i a.mp3 -d relative; go --set-date relative -i a.mp3
+check "--set-date without -s is not an extract" '(( rc == 0 ))'
+go --voices list -s none
+check "--voices list refuses -s none" '(( rc == 1 )) && grep -q "takes no: --speakers" err'
+
+# batch without -s: each file extracted, and what to do next said once, at the end
+fresh n2n; : > a.mp3; : > b.mp3
+go -i a.mp3 b.mp3
+check "batch without -s: both directories" '(( rc == 0 )) && [[ -d a.mp3.vtt.speakers && -d b.mp3.vtt.speakers ]]'
+check "batch: the next steps come once" '[[ $(grep -c "Listen to the clips" out) == 1 ]]'
+check "batch: they list each speakers.txt" 'grep -qx "  ./a.mp3.vtt.speakers/speakers.txt" out && grep -qx "  ./b.mp3.vtt.speakers/speakers.txt" out'
+check "batch: one merge command for all files, after the last file" 'grep -qx "  ${T:t} -s merge -i a.mp3 b.mp3" out && (( $(grep -n "merge -i a.mp3 b.mp3" out | cut -d: -f1) > $(grep -n "2/2" out | cut -d: -f1) ))'
+rm -rf -- *.vtt*(N); go -s none -i a.mp3 b.mp3
+check "batch -s none: no directories, no next steps" '(( rc == 0 )) && [[ ! -e a.mp3.vtt.speakers && ! -e b.mp3.vtt.speakers ]] && ! grep -q "Listen to the clips" out'
 
 # batch with modes: each file in its own run
 fresh n2b; : > a.mp3; : > b.mp3
