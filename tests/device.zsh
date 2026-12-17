@@ -45,11 +45,11 @@ export FAKE_NOGPU=1 FAKE_STEP=0.5
 go --gpu --no-diarize -i a.mp3
 check "--gpu without a GPU: fails before transcribing, no VTT" '(( rc == 1 )) && [[ ! -e a.mp3.vtt ]]'
 check "--gpu without a GPU: a usage error with the script prefix, not a WhisperX failure" \
-  '[[ $(grep -v "^loading models\|^device: " err) == "${T:t}: --gpu: no CUDA or Apple GPU (MPS) found" ]]'
+  '[[ $(grep -v "^loading models\|^device: " err) == "${T:t}: --gpu: no CUDA or Apple GPU (MPS) found that WhisperX supports" ]]'
 check "--gpu without a GPU: no log is kept" '[[ -z $(print -l $TMPDIR/vtt-transcribe.*(N)) ]]'
 go --verbose --gpu --no-diarize -i a.mp3
 check "--gpu without a GPU, --verbose: the same message, no \"whisperx failed\"" \
-  '(( rc == 1 )) && [[ $(<err) == "${T:t}: --gpu: no CUDA or Apple GPU (MPS) found" ]]'
+  '(( rc == 1 )) && [[ $(<err) == "${T:t}: --gpu: no CUDA or Apple GPU (MPS) found that WhisperX supports" ]]'
 go --no-diarize -i a.mp3
 check "auto without a GPU: runs on the CPU" '(( rc == 0 )) && grep -q "^device: CPU" err'
 rm -f a.mp3.vtt; go --cpu --no-diarize -i a.mp3

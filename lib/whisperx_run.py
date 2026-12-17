@@ -5,12 +5,12 @@
 # (a kill -9 of the script runs no cleanup, so the script cannot stop it). The first 2
 # arguments are the choice, auto, cpu or gpu, and the script's pid. WhisperX passes --device
 # on to the transcription, the alignment and the speaker separation. The defaults go in front
-# of the user's own options, which win. This exits 43 for --gpu without a GPU, and the
-# script says so.
+# of the user's own options, which win. This exits 43 for --gpu without a GPU that WhisperX
+# can use, and the script says so.
 #
 # vtt-transcribe.sh runs it as: python -P lib/whisperx_run.py CHOICE PID FILE [options...]
 # -P keeps this file's own directory off sys.path, so the file stays self-contained: it
-# imports only the standard library, torch and whisperx.
+# imports only the standard library, torch, ctranslate2 and whisperx.
 
 import os, sys, threading, time
 
@@ -38,10 +38,20 @@ if script_gone():
 threading.Thread(target=exit_with_script, daemon=True).start()
 
 import torch
+import ctranslate2   # after torch: the other way around, the CPU transcribes to garbage on an Intel Mac
 from whisperx.diarize import DiarizationPipeline
 from whisperx.__main__ import cli
 
-gpu = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+# The transcription runs on CTranslate2, the rest on torch. A GPU must work with both: on an
+# Intel Mac, torch finds the GPU but CTranslate2 is built without support for it.
+def transcribes_on(device):
+    try:
+        return bool(ctranslate2.get_supported_compute_types(device))
+    except (ValueError, RuntimeError):
+        return False
+
+found = {"cuda": torch.cuda.is_available(), "mps": torch.backends.mps.is_available()}
+gpu = next((d for d in found if found[d] and transcribes_on(d)), None)
 if choice == "gpu" and gpu is None:
     sys.exit(43)   # the script says why
 device = gpu if choice != "cpu" and gpu else "cpu"

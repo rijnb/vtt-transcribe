@@ -32,6 +32,15 @@ run gpu 1 0
 check "gpu, CUDA: cuda" '(( rc == 0 )) && want cuda float16'
 run gpu 0 0
 check "gpu, no GPU: exit 43, cli never runs" '(( rc == 43 )) && ! grep -q ARGV out'
+# a GPU that torch can use, but this build of CTranslate2, which transcribes, cannot
+FAKE_CT2= run auto 0 1
+check "auto, Apple GPU without CTranslate2 support: cpu, int8" '(( rc == 0 )) && want cpu int8 && grep -qx "Device: CPU" out'
+FAKE_CT2= run auto 1 0
+check "auto, CUDA without CTranslate2 support: cpu, int8" '(( rc == 0 )) && want cpu int8 && grep -qx "Device: CPU" out'
+FAKE_CT2=mps run auto 1 1
+check "auto, only the second GPU has CTranslate2 support: mps" '(( rc == 0 )) && want mps float16'
+FAKE_CT2= run gpu 0 1
+check "gpu, Apple GPU without CTranslate2 support: exit 43, cli never runs" '(( rc == 43 )) && ! grep -q ARGV out'
 run cpu 0 0
 check "cpu, no GPU: fine" '(( rc == 0 )) && want cpu int8'
 run auto 0 1 --model large-v3 --compute_type float32 --language nl

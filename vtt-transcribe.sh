@@ -43,8 +43,8 @@
 #                  options, and it excludes -s and -d.
 #   --verbose      show WhisperX's own output instead of the progress lines
 #   --cpu, --gpu   force the CPU or the GPU, for everything WhisperX runs. By default the
-#                  script uses the GPU when there is one (NVIDIA CUDA, else the Apple GPU),
-#                  otherwise the CPU; --gpu without a GPU is an error. They exclude each other.
+#                  script uses the GPU when WhisperX supports it (NVIDIA CUDA, else the Apple GPU),
+#                  otherwise the CPU; --gpu without such a GPU is an error. They exclude each other.
 #                  Only one run at a time uses the GPU; another waits until it is done.
 #   --force        overwrite ./<FILE name>.vtt and remove ./<FILE name>.vtt.speakers/,
 #                  but only once the new VTT is written; without it the script stops
@@ -429,7 +429,7 @@ FILES=()
 OPTS=()              # everything but the files: the run of each file of a batch gets these
 EXTRA=()             # the options for WhisperX
 TRANSCRIBE_OPTS=()   # what a merge must not get
-DEVICE=auto         # auto | cpu | gpu: auto uses the GPU when there is one
+DEVICE=auto         # auto | cpu | gpu: auto uses the GPU when WhisperX supports it
 FORCE=0
 DIARIZE=1
 VERBOSE=0
@@ -1348,7 +1348,7 @@ fi
 # a second of a kill -9 of this run. The lock file is in the user's temporary directory as macOS
 # assigns it, not in $TMPDIR, which a shell may have changed or not set; the tests give their
 # own in VTT_GPU_LOCK, an internal variable. Without --cpu the device may still turn out to be
-# the CPU, on a Mac without a GPU, and such runs wait for each other too.
+# the CPU, on a Mac without a GPU that WhisperX supports, and such runs wait for each other too.
 GPU_FD=""
 if [[ $DEVICE != cpu ]]; then
   GPU_LOCK=${VTT_GPU_LOCK:-$(getconf DARWIN_USER_TEMP_DIR)vtt-transcribe-gpu.lock}
@@ -1379,8 +1379,8 @@ JOB=""
 if [[ -n $GPU_FD ]]; then zsystem flock -u $GPU_FD; GPU_FD=""; fi
 if (( rc )); then
   if [[ -n $MONITOR ]]; then kill $MONITOR 2>/dev/null || true; wait $MONITOR 2>/dev/null || true; MONITOR=""; fi
-  # Exit 43 of the wrapper: --gpu without a GPU. A usage error, so no log and no tail.
-  if (( rc == 43 )); then die "--gpu: no CUDA or Apple GPU (MPS) found"; fi
+  # Exit 43 of the wrapper: --gpu without a GPU it can use. A usage error, so no log and no tail.
+  if (( rc == 43 )); then die "--gpu: no CUDA or Apple GPU (MPS) found that WhisperX supports"; fi
   (( ! VERBOSE )) || die "whisperx failed"
   tail -n 30 "$LOG" >&2
   KEEP_WORK=1
