@@ -15,6 +15,7 @@
 # to be matched.
 # FAKE_MODE: fail (after transcribing), novtt, slow (sleeps FAKE_SLEEP s), sigint (dies by INT).
 # FAKE_DEVLOG: the device mode and PYTORCH_ENABLE_MPS_FALLBACK it was run with. FAKE_NOGPU=1: no GPU.
+# FAKE_SPANLOG: gets a line "start" when WhisperX starts and "end" when it is done.
 # FAKE_STEP: seconds per progress step. FAKE_PIDFILE: own pid. FAKE_ARGV: argv, one per line.
 if [[ $1 == -I && $3 == *--speaker_embeddings* ]]; then
   [[ -n $FAKE_NO_EMB ]] || exit 0
@@ -36,6 +37,7 @@ shift 2
 [[ -n $FAKE_ARGV ]] && print -rl -- "${@:2}" > $FAKE_ARGV
 dev=$1; shift 2   # the device mode, auto, cpu or gpu, and the script pid
 [[ -n $FAKE_DEVLOG ]] && print -r -- "$dev $PYTORCH_ENABLE_MPS_FALLBACK" >> $FAKE_DEVLOG
+[[ -n $FAKE_SPANLOG ]] && print start >> $FAKE_SPANLOG
 label="GPU: mps"   # what the real wrapper decides; FAKE_NOGPU=1: this machine has no GPU
 if [[ $dev == cpu ]]; then label=CPU
 elif [[ $FAKE_NOGPU == 1 ]]; then
@@ -87,3 +89,4 @@ if [[ $fmt == (json|all) && $FAKE_EMB != nojson ]]; then
     {"start": 6.0, "end": '$e0', "text": "c", "speaker": "SPEAKER_00"},
     {"start": 9.5, "end": 10.0, "text": "no speaker"}]'$e'}' > $out/$b.json
 fi
+[[ -z $FAKE_SPANLOG ]] || print end >> $FAKE_SPANLOG
