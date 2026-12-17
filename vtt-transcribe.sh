@@ -278,6 +278,30 @@ find_py() {
     PY=""; return 1
   }
 }
+# Returns 1 with the reason in REPLY when WhisperX's command line lacks --speaker_embeddings,
+# which the voiceprints of an extract need. It reads WhisperX's files instead of importing
+# WhisperX, which takes seconds. Exit 45: not there; any other failure leaves it to WhisperX.
+check_speaker_embeddings() {
+  local ver
+  ver=$("$PY" -I -c '
+import importlib.metadata, importlib.util, pathlib, sys
+spec = importlib.util.find_spec("whisperx")
+dirs = list(spec.submodule_search_locations or [])
+if any("--speaker_embeddings" in p.read_text(errors="ignore") for d in dirs for p in pathlib.Path(d).rglob("*.py")):
+    sys.exit(0)
+try: print(importlib.metadata.version("whisperx"))
+except Exception: pass
+sys.exit(45)' 2>/dev/null) && return 0
+  (( $? == 45 )) || return 0
+  REPLY="WhisperX${ver:+ $ver} has no --speaker_embeddings, which speaker extraction needs for the voiceprints."
+  if [[ $OSTYPE == darwin* && $CPUTYPE == x86_64 ]]; then
+    REPLY+=" Newer WhisperX needs a PyTorch that PyPI no longer builds for Intel Macs. "
+  else
+    REPLY+=" Upgrade it with:${NL}uv tool upgrade whisperx${NL}"
+  fi
+  REPLY+="Or use --voices off for speaker names without voiceprints, or -s none for a plain transcript."
+  return 1
+}
 # What is missing, with how to install it: the lines of the report that missing_exit prints.
 NL=$'\n    '
 whisperx_missing() {
@@ -641,6 +665,7 @@ then run: export HF_TOKEN=<the token>${alt:+${NL}Or use $alt.}")
   missing_exit
   if [[ -z $PY ]]; then
     find_py || die "$REPLY"
+    if [[ $MODE == extract && $VOICES != off ]]; then check_speaker_embeddings || die "$REPLY"; fi
     # One Python check of the diarization model: the hub's access, for a name, and where the
     # pipeline runs. A pipeline class in a pyannoteai module uploads the audio to pyannoteAI's
     # servers. The name goes into a Python string.

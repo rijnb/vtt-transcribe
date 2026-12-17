@@ -120,3 +120,19 @@ $T -h > help.txt
 for doc in help.txt $ROOT/README.md; do
   check "${doc:t} mentions voiceprints.json and that it is biometric data" 'grep -q "voiceprints.json" $doc && grep -qi "biometric" $doc'
 done
+
+# A WhisperX without --speaker_embeddings (3.3.1 and older): an extract that wants voiceprints
+# stops before WhisperX runs and says what works instead; the other modes go on.
+fresh vpold; : > a.mp3; : > b.mp3
+FAKE_NO_EMB=1 go -i a.mp3
+check "old WhisperX: extract refused before WhisperX runs, naming its version and the ways out" \
+  '(( rc == 1 )) && [[ ! -e $FAKE_ARGV && ! -e a.mp3.vtt ]] && grep -q "WhisperX 3.3.1 has no --speaker_embeddings" err && grep -q -- "--voices off" err && grep -q -- "-s none" err'
+FAKE_NO_EMB=1 go -i a.mp3 b.mp3
+check "old WhisperX: a batch is refused once, before any file runs" \
+  '(( rc == 1 )) && [[ $(grep -c "has no --speaker_embeddings" err) == 1 && ! -e a.mp3.vtt && ! -e b.mp3.vtt ]]'
+FAKE_NO_EMB=1 go -i a.mp3 --voices off
+check "old WhisperX: extract --voices off runs, without --speaker_embeddings" \
+  '(( rc == 0 )) && [[ -f a.mp3.vtt ]] && ! grep -qx -- --speaker_embeddings $FAKE_ARGV'
+fresh vpold2; : > a.mp3
+FAKE_NO_EMB=1 go -s none -i a.mp3
+check "old WhisperX: -s none runs" '(( rc == 0 )) && [[ -f a.mp3.vtt ]]'
